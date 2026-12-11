@@ -38,6 +38,28 @@ export function upsertJob(week, dayName, job, { fromDay = null, alsoDays = [] } 
   return week;
 }
 
+// Copy a job onto days of another week (month-wide add). Each copy is
+// its own job with a new id; a taken slot number moves to the next free one.
+export function addCopies(week, job, dayNames) {
+  for (const d of dayNames) {
+    if (!week[d]) continue;
+    placeJob(week[d], { ...job, id: newId() });
+  }
+  return week;
+}
+
+// Group ISO dates by the Saturday that ends their week:
+//   { '2027-01-09': ['Monday', 'Tuesday'], … }
+export function datesByWeek(dates, satKeyOf) {
+  const out = {};
+  for (const ds of dates) {
+    const sat = satKeyOf(ds);
+    const day = DAY_ORDER[new Date(ds + 'T12:00:00').getDay()];
+    (out[sat] = out[sat] || []).includes(day) || out[sat].push(day);
+  }
+  return out;
+}
+
 export function deleteJob(week, dayName, id) {
   if (week[dayName]) week[dayName].jobs = week[dayName].jobs.filter(j => j.id !== id);
   return week;

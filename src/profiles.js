@@ -1,4 +1,4 @@
-import { getToken } from './auth.js';
+import { getToken, getTokenForScopes } from './auth.js';
 
 // ============================================================
 // Installer profiles
@@ -107,7 +107,14 @@ function indexProfiles(list) {
 }
 
 export function emptyStore() {
-  return { version: SCHEMA_VERSION, people: [], byKey: {}, eTag: null, exists: false };
+  return { version: SCHEMA_VERSION, people: [], hidden: [], byKey: {}, eTag: null, exists: false };
+}
+
+// Names taken off the People list on purpose. The log book can still
+// mention them (old weeks), so they are remembered here and kept out of
+// the list and out of "Add everyone"; adding a profile again brings them back.
+export function isHidden(store, name) {
+  return (store?.hidden || []).includes(rosterKey(name));
 }
 
 // ── Load ─────────────────────────────────────────────────────
@@ -151,6 +158,7 @@ export async function loadProfiles() {
   return {
     version: parsed?.version || SCHEMA_VERSION,
     people: clean,
+    hidden: Array.isArray(parsed?.hidden) ? parsed.hidden.map(rosterKey).filter(Boolean) : [],
     byKey: indexProfiles(clean),
     eTag: meta.eTag || null,
     exists: true,
@@ -161,7 +169,9 @@ export async function loadProfiles() {
 // Uses If-Match so a second scheduler saving from a stale copy gets a
 // clear conflict instead of silently overwriting the first one's edits.
 export async function saveProfiles(store, { savedBy = '' } = {}) {
-  const token = await getToken();
+  let token;
+  try { token = await getTokenForScopes(['Files.ReadWrite.All']); }
+  catch (e) { throw new Error(`Couldn't get permission to save (${e.message || e}).`); }
   if (!token) throw new Error('Not signed in.');
   const cb = `_cb=${Date.now()}`;
   const driveId = await resolveDrive(token, cb);
@@ -171,6 +181,7 @@ export async function saveProfiles(store, { savedBy = '' } = {}) {
     savedAt: new Date().toISOString(),
     savedBy,
     people: store.people,
+    hidden: store.hidden || [],
   };
 
   const headers = {
@@ -190,6 +201,7 @@ export async function saveProfiles(store, { savedBy = '' } = {}) {
     err.conflict = true;
     throw err;
   }
+  if (res.status === 403) throw new Error('SharePoint refused the save (403). You need Edit rights on the Schedule folder.');
   if (!res.ok) throw new Error(`Couldn't save profiles (${res.status}).`);
 
   const saved = await res.json();
@@ -313,7 +325,7 @@ export function mergeRosterNames(store, rosterNames) {
   const have = new Set(people.map(p => rosterKey(p.rosterName)));
   let added = 0;
   for (const r of rosterNames) {
-    if (have.has(r.key)) continue;
+    if (have.has(r.key) || isHidden(store, r.name)) continue;
     const fresh = blankProfile(r.name);
     if (r.seenAsForeman) fresh.role = 'foreman'; // sensible default, still editable
     people.push(fresh);
@@ -329,13 +341,57 @@ export function upsertProfile(store, profile) {
   const people = store.people.some(p => rosterKey(p.rosterName) === key)
     ? store.people.map(p => (rosterKey(p.rosterName) === key ? profile : p))
     : [...store.people, profile];
-  return { ...store, people, byKey: indexProfiles(people) };
+  const hidden = (store.hidden || []).filter(k => k !== key);
+  return { ...store, people, hidden, byKey: indexProfiles(people) };
 }
 
+// Removing a profile also takes the name off the People list
 export function removeProfile(store, rosterName) {
   const key = rosterKey(rosterName);
   const people = store.people.filter(p => rosterKey(p.rosterName) !== key);
-  return { ...store, people, byKey: indexProfiles(people) };
+  const hidden = [...new Set([...(store.hidden || []), key])];
+  return { ...store, people, hidden, byKey: indexProfiles(people) };
+}
+
+// ── Where someone sits on the site roster ────────────────────
+// 'crew:<foreman>' | 'pool:laborers' | 'pool:drivers' | 'pool:extra' |
+// 'unassigned' | '' (not on the roster)
+export function rosterPlace(roster, name) {
+  const k = rosterKey(name);
+  for (const c of roster?.crews || []) {
+    if (rosterKey(c.foreman) === k) return `foreman:${c.foreman}`;
+    if ((c.members || []).some(m => rosterKey(m.name) === k)) return `crew:${c.foreman}`;
+  }
+  for (const p of ['laborers', 'drivers', 'extra']) if ((roster?.pools?.[p] || []).some(m => rosterKey(m.name) === k)) return `pool:${p}`;
+  if ((roster?.unassigned || []).some(m => rosterKey(m.name) === k)) return 'unassigned';
+  return '';
+}
+
+// A copy of the roster with `name` moved to `place` (see rosterPlace), or
+// taken off when place is ''. Foremen are not moved here — that is a crew
+// change and stays in Edit roster. Keeps the person's qualification.
+export function placeOnRoster(roster, name, place) {
+  const r = JSON.parse(JSON.stringify(roster || { crews: [], pools: { laborers: [], drivers: [], extra: [] }, unassigned: [] }));
+  r.pools = r.pools || { laborers: [], drivers: [], extra: [] };
+  r.unassigned = r.unassigned || [];
+  const k = rosterKey(name);
+  if ((r.crews || []).some(c => rosterKey(c.foreman) === k)) throw new Error(`${name} leads a crew. Change crews in Edit roster.`);
+  let qual = null;
+  for (const c of r.crews || []) c.members = (c.members || []).filter(m => { if (rosterKey(m.name) === k) { qual = m.qual || null; return false; } return true; });
+  for (const p of Object.keys(r.pools)) r.pools[p] = (r.pools[p] || []).filter(m => rosterKey(m.name) !== k);
+  r.unassigned = r.unassigned.filter(m => rosterKey(m.name) !== k);
+  const nm = String(name).trim();
+  if (place.startsWith('crew:')) {
+    const c = (r.crews || []).find(x => x.foreman === place.slice(5));
+    if (!c) throw new Error('That crew is no longer on the roster.');
+    c.members.push({ name: nm, qual });
+  } else if (place.startsWith('pool:')) {
+    const p = place.slice(5);
+    r.pools[p] = [...(r.pools[p] || []), { name: nm }];
+  } else if (place === 'unassigned') {
+    r.unassigned.push({ name: nm });
+  }
+  return r;
 }
 
 // ── Validation ───────────────────────────────────────────────

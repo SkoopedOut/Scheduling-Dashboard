@@ -470,8 +470,8 @@ export const fieldStyle = {
   width: '100%', height: 38, borderRadius: 9, border: 'none', outline: 'none', background: A.fill4, color: A.label,
   fontFamily: 'inherit', fontSize: 15, padding: '0 11px',
 };
-export function TextInput({ value, onChange, onBlur, placeholder, readOnly, invalid, style, ariaLabel, type = 'text' }) {
-  return <input type={type} value={value ?? ''} onChange={e => onChange?.(e.target.value)} onBlur={onBlur} placeholder={placeholder} readOnly={readOnly}
+export function TextInput({ value, onChange, onBlur, onKeyDown, list, placeholder, readOnly, invalid, style, ariaLabel, type = 'text' }) {
+  return <input type={type} value={value ?? ''} onChange={e => onChange?.(e.target.value)} onBlur={onBlur} onKeyDown={onKeyDown} list={list} placeholder={placeholder} readOnly={readOnly}
     aria-label={ariaLabel || placeholder} aria-invalid={invalid || undefined} className="ap-search ap-focus"
     style={{ ...fieldStyle, color: readOnly ? A.label2 : A.label, boxShadow: invalid ? `inset 0 0 0 1.5px ${A.red}` : 'none', ...style }} />;
 }

@@ -93,59 +93,71 @@ export function jobRecipients(job, profiles) {
   return { recipients, missing };
 }
 
-// Create a group chat with the given member emails (plus the sender, who
-// Graph adds implicitly as the caller — but we include resolvable members),
-// then post the message. Returns { chatId, webUrl }.
+// Create a chat with the given people and post the message.
+//
+// Graph only lets a signed-in user create a chat they are part of ("The
+// caller must be one of the members specified in request body"), so the
+// sender is always added as a member — the sender does NOT need to be on
+// the job's crew. One recipient -> a one-on-one chat (group chats need at
+// least three people counting the sender); two or more -> a group chat.
+// Returns { chatId, webUrl, memberCount, unresolved, missing }.
 //
 // opts.topic      - chat title (e.g. the job/customer name)
+// opts.recipients - [{ email, name }] to use instead of the job's crew
+//                   (the Send tab lets the scheduler add / remove people)
 // opts.dryRun     - resolve + validate but don't create/post
 export async function sendJobChat(job, message, profiles, opts = {}) {
   const { topic } = opts;
   const token = await getTokenForScopes(TEAMS_SCOPES);
   const cache = new Map();
 
-  const { recipients, missing } = jobRecipients(job, profiles);
+  const fromCrew = jobRecipients(job, profiles);
+  const recipients = opts.recipients || fromCrew.recipients;
+  const missing = opts.recipients ? [] : fromCrew.missing;
   if (recipients.length === 0) {
-    throw new Error('No crew member on this job has a Teams email saved. Add emails in the People tab first.');
+    throw new Error('No one to send to. Add a Teams email in People, or add someone in the send list.');
   }
 
-  // Resolve emails -> ids, dropping any that don't exist in the tenant.
-  const members = [];
+  const me = await graph('GET', '/me?$select=id,displayName', token);
+
+  // Resolve emails -> ids, dropping any that don't exist in the tenant
+  // and the sender (they are added once, below).
+  const ids = [];
   const unresolved = [];
   for (const r of recipients) {
     const id = await resolveUserId(r.email, token, cache);
-    if (id) {
-      members.push({
-        '@odata.type': '#microsoft.graph.aadUserConversationMember',
-        roles: ['owner'],
-        'user@odata.bind': `${GRAPH}/users('${id}')`,
-      });
-    } else {
-      unresolved.push(r);
-    }
+    if (!id) { unresolved.push(r); continue; }
+    if (id !== me.id && !ids.includes(id)) ids.push(id);
   }
 
-  if (members.length === 0) {
-    throw new Error(`None of the crew emails matched a Teams account: ${recipients.map(r => r.email).join(', ')}`);
+  if (ids.length === 0) {
+    throw new Error(unresolved.length
+      ? `None of these emails matched a Teams account: ${unresolved.map(r => r.email).join(', ')}`
+      : 'The only person on the list is you. Add someone else to send to.');
   }
 
   if (opts.dryRun) {
-    return { dryRun: true, memberCount: members.length, unresolved, missing };
+    return { dryRun: true, memberCount: ids.length, unresolved, missing };
   }
 
-  // Group chats require at least 2 non-caller members? No — a group chat can
-  // be created with the members supplied; the caller is added automatically.
-  const chat = await graph('POST', '/chats', token, {
-    chatType: 'group',
-    topic: topic || job.customer || 'Job schedule',
-    members,
+  const member = id => ({
+    '@odata.type': '#microsoft.graph.aadUserConversationMember',
+    roles: ['owner'],
+    'user@odata.bind': `${GRAPH}/users('${id}')`,
   });
+  const members = [member(me.id), ...ids.map(member)];
+  const oneOnOne = ids.length === 1;
+  // A one-on-one chat with the same person is reused by Teams; topics
+  // only apply to group chats.
+  const chat = await graph('POST', '/chats', token, oneOnOne
+    ? { chatType: 'oneOnOne', members }
+    : { chatType: 'group', topic: topic || job.customer || 'Job schedule', members });
 
   await graph('POST', `/chats/${chat.id}/messages`, token, {
     body: { contentType: 'html', content: messageToHtml(message) },
   });
 
-  return { chatId: chat.id, webUrl: chat.webUrl || null, unresolved, missing, memberCount: members.length };
+  return { chatId: chat.id, webUrl: chat.webUrl || null, unresolved, missing, memberCount: ids.length, oneOnOne };
 }
 
 // Post to an existing chat by id (e.g. re-send to a chat the scheduler picked).

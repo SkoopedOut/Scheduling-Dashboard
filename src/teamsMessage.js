@@ -163,9 +163,12 @@ function jobBlock(job, dayData, weekData, driverIndex, profiles, opts) {
     lines.push(`Trucks: ${hasTrucks ? tr.replace(/[\r\n]+/g, ', ') : ''}`);
   }
 
-  // Blank line then a Scope of Work label for the scheduler to fill in.
+  // Blank line then the Scope of Work line: the job's scope notes when it
+  // has any, otherwise blank for the scheduler to fill in. Internal
+  // (office-only) notes are never put in a message.
   lines.push('');
-  lines.push('Scope of Work:');
+  const scope = String(job.notes || '').replace(/\r/g, '').trim();
+  lines.push(`Scope of Work: ${scope}`.trimEnd());
 
   return lines.join('\n');
 }

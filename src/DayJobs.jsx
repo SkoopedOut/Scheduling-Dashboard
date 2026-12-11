@@ -6,7 +6,7 @@
 import { useState, useEffect, Fragment } from 'react';
 import {
   PM_COLORS, SYS, foremanColor, isOvertimeStart, isNonPerson, isStopLabel, isDriverTag, hasDriverTag,
-  canonicalName, getNewJobIds, isNewJob, getMovedCrew, getConflictsForDay, hasTruck, jobMatchesQuery,
+  canonicalName, getNewJobIds, isNewJob, getMovedCrew, getConflictsForDay, hasTruck, jobMatchesQuery, splitCrew, headcountMismatch,
 } from './scheduleUtils.js';
 import { A, tint, Icon, Capsule, PMBadge, FolderIcon, Group, SectionHeader, SectionFooter, Highlight, TintedButton } from './ui/apple.jsx';
 
@@ -51,6 +51,25 @@ export function CrewChips({ crew, isForeman, colorOf, multiCounts, hlPerson, tog
   );
 }
 
+// Crew first, then the drivers on their own line
+export function CrewAndDrivers({ crew, size = 'md', ...p }) {
+  const { people, drivers, labels } = splitCrew(crew);
+  const crewOnly = (crew || []).filter(n => !drivers.includes(n));
+  return (
+    <div>
+      {(people.length > 0 || labels.length > 0) && <CrewChips crew={crewOnly} size={size} {...p} />}
+      {drivers.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: people.length || labels.length ? 6 : 0, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 11, fontWeight: 700, color: SYS.purple, display: 'inline-flex', alignItems: 'center', gap: 3, textTransform: 'uppercase', letterSpacing: 0.3 }}>
+            <Icon name="truck" size={12} weight={2.2} color={SYS.purple} />Drivers
+          </span>
+          <CrewChips crew={drivers} size={size} {...p} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Colored rounded-square icon like a Settings row
 function RowIcon({ name, color }) {
   return <span style={{ width: 28, height: 28, borderRadius: 7, background: color, color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Icon name={name} size={17} weight={2.2} /></span>;
@@ -71,14 +90,18 @@ function IssueRow({ icon, color, title, children, last }) {
 // Calendar-style colored bar at the leading edge of a job
 // First lines of a job's notes; opens the Notes tab when editable
 function JobNote({ job, p }) {
-  if (!job.notes) return null;
+  return <>{job.notes && <NoteBox job={job} p={p} text={job.notes} />}{job.internalNotes && <NoteBox job={job} p={p} text={job.internalNotes} internal />}</>;
+}
+function NoteBox({ job, p, text, internal }) {
   const body = (
     <span style={{ display: 'flex', gap: 6, alignItems: 'flex-start', textAlign: 'left' }}>
       <Icon name="doc" size={13} weight={2} style={{ marginTop: 2, color: A.label2 }} />
-      <span style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'pre-wrap' }}><Highlight text={job.notes} q={p.q} /></span>
+      <span style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'pre-wrap' }}>
+        {internal && <b style={{ color: SYS.orange, fontWeight: 600 }}>Internal · </b>}<Highlight text={text} q={p.q} />
+      </span>
     </span>
   );
-  const style = { marginTop: 6, fontSize: 13, color: A.label2, lineHeight: 1.4, background: A.fill4, borderRadius: 8, padding: '5px 8px', border: 'none', width: '100%', display: 'block' };
+  const style = { marginTop: 6, fontSize: 13, color: A.label2, lineHeight: 1.4, background: internal ? tint(SYS.yellow, 0.1) : A.fill4, borderRadius: 8, padding: '5px 8px', border: 'none', width: '100%', display: 'block' };
   return p.onEditJob
     ? <button type="button" onClick={() => p.onEditJob(job, 'notes')} className="ap-btn ap-press" title="Open job notes" style={{ ...style, cursor: 'pointer', color: A.label2, font: 'inherit', fontSize: 13 }}>{body}</button>
     : <div style={style}>{body}</div>;
@@ -135,14 +158,12 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
   const otJobs = visibleJobs.filter(j => !j.cancelled && isOvertimeStart(j.onsiteTime));
   const cancelledJobs = visibleJobs.filter(j => j.cancelled);
   const unassigned = activeAll.filter(j => !j.crew?.length);
-  const hcMismatches = activeAll.filter(j => {
-    if (j.numMen == null) return false;
-    const persons = (j.crew || []).filter(n => !isNonPerson(n));
-    return persons.length > 0 && j.numMen !== persons.length;
-  });
+  const hcMismatches = activeAll.filter(headcountMismatch);
   const hasIssues = !q && (multiJobs.length > 0 || unassigned.length > 0 || hcMismatches.length > 0);
 
   const totalMen = activeAll.reduce((s, j) => s + (j.numMen || 0), 0);
+  const totalDrivers = activeAll.reduce((s, j) => s + splitCrew(j.crew).drivers.length, 0);
+  const allCosted = activeAll.filter(j => j.costed).length;
   const uniqueCrew = new Set(activeAll.flatMap(j => (j.crew || []).filter(n => !isNonPerson(n)).map(canonicalName))).size;
   const totalTrucks = activeAll.filter(j => hasTruck(j.trucks)).length;
   const foldersNeeded = activeAll.filter(j => (j.jobFolder || '') === 'y').length;
@@ -195,8 +216,8 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
             <IssueRow icon="warning" color={SYS.orange} last
               title={`Headcount doesn’t match on ${hcMismatches.length} ${hcMismatches.length === 1 ? 'job' : 'jobs'}`}>
               {hcMismatches.map(j => {
-                const persons = (j.crew || []).filter(n => !isNonPerson(n));
-                return <span key={j.num} style={{ marginRight: 14, whiteSpace: 'nowrap', display: 'inline-block' }}><span className="tnum">#{j.num}</span> {j.customer} <span className="tnum" style={{ color: A.label3 }}>{j.numMen} listed, {persons.length} named</span></span>;
+                const sc = splitCrew(j.crew);
+                return <span key={j.num} style={{ marginRight: 14, whiteSpace: 'nowrap', display: 'inline-block' }}><span className="tnum">#{j.num}</span> {j.customer} <span className="tnum" style={{ color: A.label3 }}>{j.numMen} listed, {sc.people.length} crew{sc.drivers.length ? ` + ${sc.drivers.length} driving` : ''} named</span></span>;
               })}
             </IssueRow>
           )}
@@ -220,8 +241,10 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
           <span className="tnum">
             {q && <><b style={{ color: A.label }}>{visibleJobs.length}</b> of {jobs.length} jobs match · </>}
             <b style={{ color: A.label }}>{totalMen}</b> men on <b style={{ color: A.label }}>{activeAll.length}</b> jobs
+            {totalDrivers > 0 && <> · <b style={{ color: SYS.purple }}>{totalDrivers}</b> {totalDrivers === 1 ? 'driver' : 'drivers'}</>}
             {' '}(<b style={{ color: A.label }}>{uniqueCrew}</b> different people)
             {allOT > 0 && <> · <b style={{ color: SYS.yellow }}>{allOT}</b> overtime</>}
+            {allCosted > 0 && <> · <b style={{ color: SYS.green }}>{allCosted}</b> costed</>}
             {allCancelled > 0 && <> · <b style={{ color: SYS.red }}>{allCancelled}</b> cancelled</>}
             {' '}· <b style={{ color: A.label }}>{totalTrucks}</b> with a truck
             {foldersNeeded > 0 && <> · <b style={{ color: SYS.orange }}>{foldersNeeded}</b> {foldersNeeded === 1 ? 'folder' : 'folders'} needed</>}
@@ -269,11 +292,12 @@ function JobTable({ jobs, showHead, ...p }) {
 function jobState(job, p) {
   const isCancelled = !!job.cancelled;
   const isOT = !isCancelled && isOvertimeStart(job.onsiteTime);
-  const persons = (job.crew || []).filter(n => !isNonPerson(n));
+  const sc = splitCrew(job.crew);
+  const persons = sc.people;
   return {
-    isCancelled, isOT, persons,
+    isCancelled, isOT, persons, drivers: sc.drivers, isCosted: !!job.costed && !isCancelled,
     noCrew: !isCancelled && !job.crew?.length,
-    hcFlag: !isCancelled && job.numMen != null && persons.length > 0 && job.numMen !== persons.length,
+    hcFlag: headcountMismatch(job),
     isNew: !isCancelled && isNewJob(job, p.newIds),
     onHl: p.hlPerson ? (job.crew || []).some(c => canonicalName(c).toLowerCase() === p.hlPerson.toLowerCase()) : false,
     flashed: p.flashedJobs?.has(`${p.dayData.day}-${job.num}`),
@@ -302,6 +326,7 @@ function JobRow({ job, first, ...p }) {
         <div style={{ fontSize: 15, fontWeight: 600, color: A.label, textDecoration: s.isCancelled ? 'line-through' : 'none', lineHeight: 1.3 }}>
           <Highlight text={job.customer} q={p.q} />
           {s.isNew && <Capsule color={SYS.green} size={10} title="Job # wasn’t on the day before — may need a new Teams chat" style={{ marginLeft: 7 }}>New</Capsule>}
+          {s.isCosted && <Capsule color={SYS.green} size={10} title="Job costed" style={{ marginLeft: 7 }}>Job costed</Capsule>}
           {s.isCancelled && <Capsule color={SYS.red} size={10} style={{ marginLeft: 7 }}>Cancelled</Capsule>}
         </div>
         <div style={{ fontSize: 13, color: A.label2, marginTop: 2, lineHeight: 1.35 }}>{job.location ? <Highlight text={job.location} q={p.q} /> : <span style={{ color: A.label3 }}>No location</span>}</div>
@@ -311,12 +336,13 @@ function JobRow({ job, first, ...p }) {
       <td style={{ ...td, fontSize: 13, color: hasTruck(job.trucks) ? A.label2 : A.label3 }}>{hasTruck(job.trucks) ? job.trucks : '–'}</td>
       <td style={{ ...td, textAlign: 'center' }}>
         <div className="tnum" style={{ fontSize: 17, fontWeight: 600, color: s.hcFlag ? SYS.orange : A.label }}>{job.numMen ?? '–'}</div>
-        {s.hcFlag && <div className="tnum" style={{ fontSize: 11, color: SYS.orange, marginTop: 1 }}>{s.persons.length} named</div>}
+        {s.drivers.length > 0 && <div className="tnum" title="Drivers, counted apart from the crew" style={{ fontSize: 11, color: SYS.purple, marginTop: 1, fontWeight: 600 }}>+{s.drivers.length} {s.drivers.length === 1 ? 'driver' : 'drivers'}</div>}
+        {s.hcFlag && <div className="tnum" style={{ fontSize: 11, color: SYS.orange, marginTop: 1 }}>{s.persons.length} crew named</div>}
       </td>
       <td style={td}>
         {s.noCrew
           ? <span style={{ fontSize: 13, color: SYS.orange }}>No crew assigned</span>
-          : <CrewChips crew={job.crew} {...p} />}
+          : <CrewAndDrivers crew={job.crew} {...p} />}
       </td>
       <td style={{ ...td, textAlign: 'center' }}><PMBadge initials={job.calledIn} /></td>
       <td style={{ ...td, paddingRight: 16 }}>
@@ -343,6 +369,7 @@ function JobCell({ job, first, ...p }) {
           <span className="tnum" style={{ fontSize: 15, fontWeight: 600, color: !job.onsiteTime ? A.label3 : s.isOT ? SYS.yellow : A.label2 }}>{job.onsiteTime || 'TBD'}</span>
           {s.isOT && <Capsule color={SYS.yellow} size={10}>OT</Capsule>}
           {s.isNew && <Capsule color={SYS.green} size={10}>New</Capsule>}
+          {s.isCosted && <Capsule color={SYS.green} size={10}>Job costed</Capsule>}
           {s.isCancelled && <Capsule color={SYS.red} size={10}>Cancelled</Capsule>}
           <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
             {(job.jobFolder || '') !== '' && (job.jobFolder || '') !== 'n' && <FolderIcon val={job.jobFolder} />}
@@ -356,11 +383,12 @@ function JobCell({ job, first, ...p }) {
         <div className="tnum" style={{ fontSize: 13, color: A.label3, marginTop: 4, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
           <span><Highlight text={jobMeta(job)} q={p.q} /></span>
           {hasTruck(job.trucks) && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="truck" size={14} weight={1.9} />{job.trucks}</span>}
-          {job.numMen != null && <span style={{ color: s.hcFlag ? SYS.orange : A.label2 }}>{job.numMen} {job.numMen === 1 ? 'man' : 'men'}{s.hcFlag ? ` · ${s.persons.length} named` : ''}</span>}
+          {job.numMen != null && <span style={{ color: s.hcFlag ? SYS.orange : A.label2 }}>{job.numMen} {job.numMen === 1 ? 'man' : 'men'}{s.hcFlag ? ` · ${s.persons.length} crew named` : ''}</span>}
+          {s.drivers.length > 0 && <span style={{ color: SYS.purple }}>+{s.drivers.length} {s.drivers.length === 1 ? 'driver' : 'drivers'}</span>}
         </div>
         {s.noCrew
           ? <div style={{ fontSize: 13, color: SYS.orange, marginTop: 8 }}>No crew assigned</div>
-          : <div style={{ marginTop: 9 }}><CrewChips crew={job.crew} {...p} size="lg" /></div>}
+          : <div style={{ marginTop: 9 }}><CrewAndDrivers crew={job.crew} {...p} size="lg" /></div>}
       </div>
     </div>
   );
