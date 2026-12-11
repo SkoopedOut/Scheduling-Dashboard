@@ -48,11 +48,36 @@ Excel log book's roster and saved as `roster.json`.
   injured) → crossed out, and copy the same list to other days of that week.
 - **Add notes** sets that day's scheduler notes.
 
+- **Copy across the month…** in the job form opens the whole month's
+  schedule (jobs, men and customers per day). Pick days — or use *All
+  weekdays* / *Every Monday* — and the job is copied onto each one. Every
+  other week that gets a copy is backed up first (see Safety copies).
+- Job **Notes** has two boxes: **Scope of work** (goes on the Teams
+  message's Scope of Work line) and **Internal notes** (office only — never
+  sent to Teams or shown on the TV).
+- **Job costed** sits above Cancelled in the job form; costed jobs get a
+  green badge, and a green slot number on the backup log book.
+- **Drivers** are their own list on each job and are counted apart from the
+  crew; *# of men* is the crew count.
+
 Every save writes the JSON and the backup log book. The status next to the
 buttons says when it saved and whether the backup was written. If two people
 save the same week at once, the second save automatically picks up the first
 person's changes and reapplies its own edit. If two people change the roster at
 once, the second is asked to make their change again on the latest roster.
+
+## Safety copies
+
+Before a bulk change, the file about to change is copied as-is to
+`Schedule/Site Data/Snapshots/<date>/<time> <file name>`:
+
+- each week's JSON before *Copy across the month* adds to it,
+- `roster.json` before every roster save (Edit roster, the Crew field on a
+  profile, removing someone),
+- `Schedule/installers.json` before every profile save.
+
+If the copy can't be written, the change is not made. To undo, download
+the copy and upload it over the live file (or use version history).
 
 ## IT checklist
 

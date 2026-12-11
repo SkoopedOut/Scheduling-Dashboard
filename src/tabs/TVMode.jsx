@@ -1,8 +1,9 @@
 // ── TV / Kiosk mode ──────────────────────────────────────────
 // Same behavior as before (25 s rotation between Today and Week, density
 // tiers, hold → glide → hold auto-scroll, tap to pause); Apple styling.
+// Today's table shows only Time, Job #, Name, Truck, Foreman and PM — no crew.
 import { useState, useEffect, useRef, Fragment } from 'react';
-import { DAY_ORDER, SYS, PM_COLORS, foremanColor, getTodayDayName, isOvertimeStart, isStopLabel, isDriverTag, canonicalName, hasDriverTag, hasTruck } from '../scheduleUtils.js';
+import { DAY_ORDER, SYS, PM_COLORS, foremanColor, getTodayDayName, isOvertimeStart, canonicalName, hasTruck } from '../scheduleUtils.js';
 import { A, APPLE_CSS, tint } from '../ui/apple.jsx';
 
 const TV_ROTATE_MS = 25000;
@@ -93,7 +94,7 @@ export default function TVMode({ data, onExit, fileMeta, error, isRefreshing }) 
             : <div className="glass" style={{ borderRadius: '1.6vh', overflow: 'hidden' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                   <thead><tr>
-                    <th style={{ ...th, paddingLeft: '1.4vw' }}>Time</th><th style={th}>Customer</th><th style={th}>Trucks</th><th style={th}>Location</th><th style={th}>Crew</th><th style={{ ...th, textAlign: 'center' }}>PM</th>
+                    <th style={{ ...th, paddingLeft: '1.4vw' }}>Time</th><th style={th}>Job #</th><th style={th}>Name</th><th style={th}>Truck</th><th style={th}>Foreman</th><th style={{ ...th, textAlign: 'center' }}>PM</th>
                   </tr></thead>
                   <tbody>
                     {ordered.map((job, i) => {
@@ -111,17 +112,16 @@ export default function TVMode({ data, onExit, fileMeta, error, isRefreshing }) 
                               <span style={{ display: 'inline-block', width: '0.45vw', minWidth: 4, height: '3.4vh', borderRadius: 3, background: accent, verticalAlign: 'middle', marginRight: '0.8vw' }} />
                               <span className="tnum" style={{ fontSize: rowFont, fontWeight: 600, color: !job.onsiteTime ? A.label3 : isOT ? SYS.yellow : A.label, verticalAlign: 'middle' }}>{job.onsiteTime || 'TBD'}</span>
                             </td>
-                            <td style={{ ...td, fontSize: rowFont, fontWeight: 600, textDecoration: isC ? 'line-through' : 'none' }}>
-                              {job.customer}<span className="tnum" style={{ fontSize: subFont, color: A.label3, fontWeight: 400, marginLeft: '0.6vw' }}>#{job.num}</span>
-                            </td>
+                            <td className="tnum" style={{ ...td, fontSize: rowFont, fontWeight: 600, color: A.label2, whiteSpace: 'nowrap' }}>#{job.num}</td>
+                            <td style={{ ...td, fontSize: rowFont, fontWeight: 600, textDecoration: isC ? 'line-through' : 'none' }}>{job.customer}</td>
                             <td style={{ ...td, fontSize: subFont, color: hasTruck(job.trucks) ? A.label : A.label3, whiteSpace: 'nowrap' }}>{hasTruck(job.trucks) ? job.trucks : '–'}</td>
-                            <td style={{ ...td, fontSize: subFont, color: A.label2 }}>{job.location || '–'}</td>
-                            <td style={{ ...td, fontSize: subFont, lineHeight: 1.45 }}>
-                              {(job.crew || []).filter(c => !isStopLabel(c) && !isDriverTag(c)).map((c, k, arr) => {
-                                const cn = canonicalName(c); const fi = foremen.indexOf(cn);
-                                return <Fragment key={k}><span style={{ color: fi >= 0 ? foremanColor(cn, fi) : A.label, fontWeight: fi >= 0 ? 700 : 400 }}>{cn}{hasDriverTag(c) && <span style={{ color: SYS.purple }}> (driving)</span>}</span>{k < arr.length - 1 && <span style={{ color: A.label3 }}>, </span>}</Fragment>;
-                              })}
-                              {!(job.crew || []).length && <span style={{ color: SYS.orange }}>No crew assigned</span>}
+                            <td style={{ ...td, fontSize: rowFont, fontWeight: 700 }}>
+                              {(() => {
+                                // Only the foreman — crew is left off the TV
+                                const leads = [...new Set((job.crew || []).map(canonicalName))].filter(cn => foremen.includes(cn));
+                                if (!leads.length) return <span style={{ color: A.label3, fontWeight: 400 }}>–</span>;
+                                return leads.map((cn, k) => <Fragment key={cn}>{k > 0 && <span style={{ color: A.label3, fontWeight: 400 }}>, </span>}<span style={{ color: foremanColor(cn, foremen.indexOf(cn)) }}>{cn}</span></Fragment>);
+                              })()}
                             </td>
                             <td style={{ ...td, textAlign: 'center' }}>{job.calledIn ? <span style={{ ...pill(PM_COLORS[(job.calledIn || '').toUpperCase()] || SYS.gray, '1.9vh'), background: PM_COLORS[(job.calledIn || '').toUpperCase()] || SYS.gray, color: '#fff' }}>{job.calledIn.toUpperCase()}</span> : <span style={{ color: A.label3 }}>–</span>}</td>
                           </tr>

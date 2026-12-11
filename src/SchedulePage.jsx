@@ -8,6 +8,7 @@ import { A, Icon, Segmented, SearchField, CircleButton, PlainButton, Spinner } f
 import DayJobs from './DayJobs.jsx';
 import { EditBar } from './editing/WeekEditing.jsx';
 import MonthSearch from './MonthSearch.jsx';
+import ForwardSearch from './ForwardSearch.jsx';
 
 // ── Calendar-style week strip (shared with the Roster tab) ───
 export function WeekStrip({ data, selectedDay, setSelectedDay, weekLabel, onPrev, onNext, onToday, showToday, loading, isMobile }) {
@@ -53,7 +54,7 @@ export function WeekStrip({ data, selectedDay, setSelectedDay, weekLabel, onPrev
 export default function SchedulePage({
   data, weeksCache, currentWeekSat, weekLabel, selectedDay, setSelectedDay, onPrevWeek, onNextWeek, onToday, showToday, focus, onJumpDate,
   loadingWeek, flashedJobs, isMobile, mode, profiles, weekStatus, requestWeek, monthCursor, setMonthCursor,
-  search, setSearch, onOpenDay, editor,
+  search, setSearch, onOpenDay, editor, selectedDate,
 }) {
   const inputRef = useRef(null);
   const cur = data?.[selectedDay];
@@ -82,16 +83,16 @@ export default function SchedulePage({
 
   const monthName = monthCursor.toLocaleDateString('en-US', { month: 'long' });
   const placeholder = scope === 'day'
-    ? (isMobile ? `Search ${selectedDay}` : `Search ${selectedDay} — names, customers, locations, PO #`)
+    ? (isMobile ? 'Search upcoming jobs' : 'Search upcoming jobs — names, customers, locations, PO #')
     : (isMobile ? `Search all of ${monthName}` : `Search all of ${monthName} — names, customers, locations, PO #`);
 
   return (
     <div>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 18, flexWrap: isMobile ? 'wrap' : 'nowrap' }}>
         <div style={{ flex: 1, minWidth: isMobile ? '100%' : 0, maxWidth: isMobile ? 'none' : 560, display: 'flex' }}>
-          <SearchField inputRef={inputRef} value={search.query} onChange={v => set({ query: v })} placeholder={placeholder} large={isMobile}
+          <SearchField inputRef={inputRef} value={search.query} onChange={v => set({ query: v, backQuery: null })} placeholder={placeholder} large={isMobile}
             onKeyDown={e => { if (e.key === 'Escape') { set({ query: '' }); e.currentTarget.blur(); } }}
-            ariaLabel={scope === 'day' ? `Search ${selectedDay}’s jobs` : `Search every job in ${monthName}`} />
+            ariaLabel={scope === 'day' ? 'Search jobs from this day forward' : `Search every job in ${monthName}`} />
         </div>
         <Segmented ariaLabel="Search scope" value={scope} onChange={setScope}
           options={[{ id: 'day', label: 'Day' }, { id: 'month', label: 'Month' }]}
@@ -101,6 +102,11 @@ export default function SchedulePage({
 
       {scope === 'day' ? (
         <>
+          {!search.query.trim() && search.backQuery && !search.fromMonth && (
+            <PlainButton onClick={() => set({ query: search.backQuery, backQuery: null })} style={{ marginLeft: -8, marginBottom: 8, fontSize: 17 }}>
+              <Icon name="chevronLeft" size={20} weight={2.4} />Back to results for “{search.backQuery}”
+            </PlainButton>
+          )}
           {search.fromMonth && (
             <PlainButton onClick={() => set({ scope: 'month', fromMonth: false })} style={{ marginLeft: -8, marginBottom: 8, fontSize: 17 }}>
               <Icon name="chevronLeft" size={20} weight={2.4} />Back to {monthName}
@@ -109,6 +115,12 @@ export default function SchedulePage({
           <WeekStrip data={data} selectedDay={selectedDay} setSelectedDay={setSelectedDay} weekLabel={weekLabel}
             onPrev={onPrevWeek} onNext={onNextWeek} onToday={onToday} showToday={showToday}
             loading={loadingWeek === currentWeekSat} isMobile={isMobile} />
+          {search.query.trim() ? (
+            // Typing searches from the viewed day forward; the past only when asked
+            <ForwardSearch weeksCache={weeksCache} weekStatus={weekStatus} requestWeek={requestWeek} mode={mode}
+              fromDate={cur?.date || selectedDate || todayIso()} query={search.query}
+              onOpenDay={info => { onOpenDay(info); set({ query: '', fromMonth: false, backQuery: search.query }); }} />
+          ) : (<>
           {cur?.date && (
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
               <h2 style={{ margin: 0, fontSize: isMobile ? 24 : 28, fontWeight: 700, letterSpacing: '-0.02em' }}>{selectedDay}</h2>
@@ -118,7 +130,8 @@ export default function SchedulePage({
           {editor && <EditBar dayName={selectedDay} notes={cur?.notes} saveState={editor.saveState} isMobile={isMobile} outCount={(cur?.out || []).length}
             onAddJob={editor.onAddJob} onEditRoster={editor.onEditRoster} onEditOut={editor.onEditOut} onEditNotes={editor.onEditNotes} />}
           <DayJobs dayData={cur} flashedJobs={flashedJobs} weeksCache={weeksCache} curSatKey={currentWeekSat}
-            query={search.query} isMobile={isMobile} onSearchMonth={() => setScope('month')} onEditJob={editor?.onEditJob} />
+            query="" isMobile={isMobile} onEditJob={editor?.onEditJob} />
+          </>)}
         </>
       ) : (
         <MonthSearch weeksCache={weeksCache} weekStatus={weekStatus} requestWeek={requestWeek} mode={mode} profiles={profiles}

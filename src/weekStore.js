@@ -73,10 +73,12 @@ function cleanJob(j) {
     crew: Array.isArray(j.crew) ? j.crew.filter(Boolean) : [],
     calledIn: j.calledIn ?? null,
     jobFolder: j.jobFolder ?? null,
+    costed: !!j.costed,
     cancelled: !!j.cancelled,
     trash: j.trash ?? null,
     driverReturn: j.driverReturn ?? null,
     notes: j.notes ?? '',
+    internalNotes: j.internalNotes ?? '',
   };
 }
 
@@ -253,6 +255,40 @@ async function putFile(token, driveId, path, body, contentType, { eTag = null, e
   return res.json();
 }
 
+// ── Safety copies ────────────────────────────────────────────
+// Before a change that rewrites schedule data in bulk (copying a job
+// across a month, a roster change, removing profiles), the current file
+// is copied as-is to
+//   Documents/Schedule/Site Data/Snapshots/2027-01-09/14-05-33 2027-01-09.json
+// so it can be put back even if SharePoint version history is off.
+export const SNAPSHOT_FOLDER = `${DATA_FOLDER}/Snapshots`;
+export function snapshotPath(path, at = new Date()) {
+  const p = n => String(n).padStart(2, '0');
+  const day = `${at.getFullYear()}-${p(at.getMonth() + 1)}-${p(at.getDate())}`;
+  const time = `${p(at.getHours())}-${p(at.getMinutes())}-${p(at.getSeconds())}`;
+  return `${SNAPSHOT_FOLDER}/${day}/${time} ${path.split('/').pop()}`;
+}
+// Copies `path` (when it exists) and returns the copy's path, or null when
+// there was nothing to copy. Throws if the copy can't be written — callers
+// stop before changing anything.
+export async function snapshotFile(path) {
+  const token = await getToken();
+  if (!token) throw new Error('Not signed in.');
+  const driveId = await resolveDrive(token);
+  const cb = `_cb=${Date.now()}`;
+  const meta = await fetch(`${GRAPH_BASE}/drives/${driveId}/root:/${encodePath(path)}?select=id&${cb}`, { headers: { Authorization: `Bearer ${token}`, ...noCache } });
+  if (meta.status === 404) return null;
+  if (!meta.ok) throw new Error(`Couldn't read ${path.split('/').pop()} to back it up (${meta.status}).`);
+  const { id } = await meta.json();
+  const body = await fetch(`${GRAPH_BASE}/drives/${driveId}/items/${id}/content?${cb}`, { headers: { Authorization: `Bearer ${token}`, ...noCache, 'If-None-Match': '' } });
+  if (!body.ok) throw new Error(`Couldn't download ${path.split('/').pop()} to back it up (${body.status}).`);
+  const wTok = await writeToken();
+  const dest = snapshotPath(path);
+  try { await putFile(wTok, driveId, dest, await body.arrayBuffer(), 'application/octet-stream', { guard: false }); }
+  catch (e) { throw new Error(`Backup copy of ${path.split('/').pop()} failed, nothing was changed (${e.message}).`); }
+  return dest;
+}
+
 // ── Global roster ────────────────────────────────────────────
 export async function loadRoster() {
   const r = await readJson(ROSTER_PATH);
@@ -417,6 +453,7 @@ export async function rebuildBackups(fromSat, roster, { onProgress = () => {} } 
 //          struck names = crossed out. Loose names in Q = unassigned.
 // ============================================================
 const BLUE = 'FF0070C0';
+const GREEN = 'FF00B050';
 const thin = { style: 'thin', color: { argb: 'FF808080' } };
 const border = { top: thin, left: thin, bottom: thin, right: thin };
 const NAME_COLS = [19, 21, 23, 25]; // S U W Y
@@ -437,14 +474,16 @@ export async function buildBackupWorkbook(satKey, week, { savedAt = new Date().t
   wb.created = new Date(savedAt);
   for (const dayName of DAYS) writeDaySheet(wb.addWorksheet(dayName), week[dayName] || emptyDay(dayName, null));
 
-  // Job notes, one row per job that has any
+  // Job notes, one row per job that has any (scope notes, internal notes, status)
   const notesRows = [];
-  for (const dayName of DAYS) for (const j of week[dayName]?.jobs || []) if (j.notes) notesRows.push([dayName, week[dayName].date, j.num, j.customer, j.notes]);
+  for (const dayName of DAYS) for (const j of week[dayName]?.jobs || []) {
+    if (j.notes || j.internalNotes || j.costed) notesRows.push([dayName, week[dayName].date, j.num, j.customer, j.costed ? 'Job costed' : j.cancelled ? 'Cancelled' : '', j.notes || '', j.internalNotes || '']);
+  }
   const ns = wb.addWorksheet('Job Notes');
-  ns.columns = [{ header: 'Day', width: 12 }, { header: 'Date', width: 12 }, { header: '#', width: 5 }, { header: 'Customer / job', width: 30 }, { header: 'Notes', width: 90 }];
+  ns.columns = [{ header: 'Day', width: 12 }, { header: 'Date', width: 12 }, { header: '#', width: 5 }, { header: 'Customer / job', width: 30 }, { header: 'Status', width: 12 }, { header: 'Scope / job notes', width: 70 }, { header: 'Internal notes (office only)', width: 60 }];
   ns.getRow(1).font = { name: 'Calibri', size: 11, bold: true };
   if (notesRows.length) notesRows.forEach(r => { const row = ns.addRow(r); row.alignment = { wrapText: true, vertical: 'top' }; });
-  else ns.addRow(['', '', '', 'No job notes this week', '']);
+  else ns.addRow(['', '', '', 'No job notes this week', '', '', '']);
 
   const about = wb.addWorksheet('About this file');
   about.getColumn(1).width = 100;
@@ -509,7 +548,8 @@ function writeDaySheet(ws, d) {
     for (let r = row; r <= end; r++) ws.getRow(r).height = 23.15;
     const strike = !!j?.cancelled;
     const c = set(`A${row}`, n, { bold: true, color: { argb: 'FFFFFFFF' } }, { alignment: { horizontal: 'center', vertical: 'middle' } });
-    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BLUE } };
+    // Job costed: green slot number (the parser only reads the value)
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: j?.costed ? GREEN : BLUE } };
     if (j) {
       const po = j.poJob && /^\d+$/.test(String(j.poJob)) ? Number(j.poJob) : j.poJob;
       const men = j.numMen != null && /^\d+$/.test(String(j.numMen)) ? Number(j.numMen) : j.numMen;

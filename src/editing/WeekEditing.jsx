@@ -40,6 +40,8 @@ export function SaveStatus({ state }) {
   const time = state.at ? new Date(state.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
   if (state.status === 'rebuilding') return <span role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: A.label2 }}><Spinner size={13} />Roster saved · updating backup sheets {state.done}/{state.total}…</span>;
   if (state.status === 'rebuilt') return <span role="status" style={{ fontSize: 13, color: state.failed?.length ? SYS.orange : A.label2 }}>Roster saved for every week{state.total ? ` · ${state.total - (state.failed?.length || 0)} backup sheets updated` : ''}{state.failed?.length ? ` · ${state.failed.length} couldn’t be written (${state.failed[0]})` : ''}</span>;
+  if (state.status === 'copying') return <span role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: A.label2 }}><Spinner size={13} />Saved · backing up and copying to other weeks {state.done}/{state.total}…</span>;
+  if (state.status === 'copied') return <span role="status" style={{ fontSize: 13, color: state.failed?.length ? SYS.orange : A.label2 }}>Saved {time} · copied to {state.total - (state.failed?.length || 0)} other {state.total === 1 ? 'week' : 'weeks'}{state.failed?.length ? ` · ${state.failed.length} not copied (${state.failed[0]})` : ''}</span>;
   if (state.status === 'saving') return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: A.label2 }}><Spinner size={13} />Saving…</span>;
   if (state.status === 'error') return <span role="alert" style={{ fontSize: 13, color: SYS.red }}>Not saved: {state.message}</span>;
   if (state.backup && !state.backup.ok) return <span role="status" style={{ fontSize: 13, color: SYS.orange }}>Saved {time}. Backup sheet not updated: {state.backup.error}</span>;
@@ -81,19 +83,21 @@ const FOLDER_OPTS = [
 ];
 
 function blankForm(dayData) {
-  return { id: null, num: String(nextFreeNum(dayData)), customer: '', poJob: '', location: '', onsiteTime: '', trucks: '', numMen: '', crew: [], calledIn: '', jobFolder: '', cancelled: false, trash: '', driverReturn: '', notes: '' };
+  return { id: null, num: String(nextFreeNum(dayData)), customer: '', poJob: '', location: '', onsiteTime: '', trucks: '', numMen: '', crew: [], calledIn: '', jobFolder: '', costed: false, cancelled: false, trash: '', driverReturn: '', notes: '', internalNotes: '' };
 }
 function formFromJob(job) {
   const s = v => (v == null ? '' : String(v));
   return { id: job.id, num: s(job.num), customer: s(job.customer), poJob: s(job.poJob), location: s(job.location), onsiteTime: s(job.onsiteTime),
     trucks: s(job.trucks), numMen: s(job.numMen), crew: [...(job.crew || [])], calledIn: s(job.calledIn), jobFolder: s(job.jobFolder),
-    cancelled: !!job.cancelled, trash: s(job.trash), driverReturn: s(job.driverReturn), notes: s(job.notes) };
+    costed: !!job.costed, cancelled: !!job.cancelled, trash: s(job.trash), driverReturn: s(job.driverReturn), notes: s(job.notes), internalNotes: s(job.internalNotes) };
 }
 
-export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDelete, isMobile, initialTab = 'job' }) {
+export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDelete, isMobile, initialTab = 'job', weeksCache, requestWeek, canWriteDate }) {
   const [form, setForm] = useState(() => (job ? formFromJob(job) : blankForm(week?.[dayName])));
   const [targetDay, setTargetDay] = useState(dayName);
   const [alsoDays, setAlsoDays] = useState([]);
+  const [alsoDates, setAlsoDates] = useState([]); // ISO dates picked on the month calendar
+  const [monthOpen, setMonthOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -102,12 +106,14 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
     if (!open) return;
     setTab(initialTab);
     setForm(job ? formFromJob(job) : blankForm(week?.[dayName]));
-    setTargetDay(dayName); setAlsoDays([]); setErr(null); setConfirmDelete(false); setBusy(false);
+    setTargetDay(dayName); setAlsoDays([]); setAlsoDates([]); setMonthOpen(false); setErr(null); setConfirmDelete(false); setBusy(false);
   }, [open, job?.id, dayName, initialTab]);
 
   const set = patch => setForm(f => ({ ...f, ...patch }));
   const dayData = week?.[targetDay];
-  const persons = form.crew.filter(n => !isNonPerson(n)).length;
+  // Drivers are counted on their own, apart from the crew count
+  const persons = form.crew.filter(n => !isNonPerson(n) && !hasDriverTag(n)).length;
+  const driverCount = form.crew.filter(n => !isNonPerson(n) && hasDriverTag(n)).length;
   const numVal = parseInt(form.num, 10);
   const taken = Number.isFinite(numVal) ? numTakenBy(dayData, numVal, form.id) : null;
 
@@ -122,11 +128,16 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
       customer: form.customer.trim(),
       poJob: t(form.poJob), location: t(form.location), onsiteTime: t(form.onsiteTime), trucks: t(form.trucks),
       numMen: form.numMen.trim() === '' ? persons : (/^\d+$/.test(form.numMen.trim()) ? parseInt(form.numMen, 10) : form.numMen.trim()),
-      crew: form.crew, calledIn: t(form.calledIn), jobFolder: form.jobFolder || null, cancelled: form.cancelled,
-      trash: t(form.trash), driverReturn: t(form.driverReturn), notes: form.notes.trim(),
+      crew: form.crew, calledIn: t(form.calledIn), jobFolder: form.jobFolder || null, costed: form.costed, cancelled: form.cancelled,
+      trash: t(form.trash), driverReturn: t(form.driverReturn), notes: form.notes.trim(), internalNotes: form.internalNotes.trim(),
     };
     setBusy(true); setErr(null);
-    const ok = await onSave(targetDay, out, { fromDay: job ? dayName : null, alsoDays });
+    // Month picks inside this week become ordinary "also copy to" days
+    const weekDays = new Map(DAY_ORDER.map(d => [week?.[d]?.date, d]));
+    const inWeek = alsoDates.filter(ds => weekDays.has(ds)).map(ds => weekDays.get(ds));
+    const otherDates = alsoDates.filter(ds => !weekDays.has(ds));
+    const days = [...new Set([...alsoDays, ...inWeek])].filter(d => d !== targetDay);
+    const ok = await onSave(targetDay, out, { fromDay: job ? dayName : null, alsoDays: days, alsoDates: otherDates });
     setBusy(false);
     if (ok) onClose();
   }
@@ -146,13 +157,19 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
       title={job ? `Edit #${job.num} ${job.customer}` : `New job · ${targetDay}`}
       subtitle={dayData?.date ? new Date(dayData.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : undefined}>
       <Segmented ariaLabel="Job sections" value={tab} onChange={setTab} style={{ marginBottom: 16, maxWidth: 360 }}
-        options={[{ id: 'job', label: 'Job & crew' }, { id: 'notes', label: form.notes.trim() ? 'Notes •' : 'Notes' }]} />
+        options={[{ id: 'job', label: 'Job & crew' }, { id: 'notes', label: form.notes.trim() || form.internalNotes.trim() ? 'Notes •' : 'Notes' }]} />
       {tab === 'notes' && (
         <div>
-          <textarea value={form.notes} onChange={e => set({ notes: e.target.value })} rows={isMobile ? 10 : 14} aria-label="Job notes" autoFocus
-            placeholder={'Anything the crew or office should know — site contact and phone, gate or door codes, elevator / loading dock booking, parking, COI, scope details, punch items, what’s left for tomorrow…'}
+          <SectionHeader>Scope of work</SectionHeader>
+          <textarea value={form.notes} onChange={e => set({ notes: e.target.value })} rows={isMobile ? 7 : 8} aria-label="Scope of work" autoFocus
+            placeholder={'What the crew needs to know — scope details, site contact and phone, gate or door codes, elevator / loading dock booking, parking, punch items…'}
             className="ap-search ap-focus" style={{ ...fieldStyle, height: 'auto', padding: '12px', lineHeight: 1.5, resize: 'vertical' }} />
-          <SectionFooter>Notes show under the job on the schedule and in a Job Notes tab on the backup log book.</SectionFooter>
+          <SectionFooter>Goes on the Scope of Work line of Teams messages, shows under the job on the schedule, and in the Job Notes tab of the backup log book.</SectionFooter>
+          <SectionHeader style={{ marginTop: 14 }}>Internal notes</SectionHeader>
+          <textarea value={form.internalNotes} onChange={e => set({ internalNotes: e.target.value })} rows={isMobile ? 6 : 7} aria-label="Internal notes"
+            placeholder={'Office only — billing, costing, PM follow-ups, anything the crew shouldn’t get…'}
+            className="ap-search ap-focus" style={{ ...fieldStyle, height: 'auto', padding: '12px', lineHeight: 1.5, resize: 'vertical', background: tint(SYS.yellow, 0.08) }} />
+          <SectionFooter>Schedule notes for the office. Never sent to Teams and never shown on the TV.</SectionFooter>
         </div>
       )}
       <div style={{ display: tab === 'job' ? 'grid' : 'none', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0,1fr) minmax(0,1fr)', gap: 16 }}>
@@ -169,7 +186,7 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
               <TextInput value={form.onsiteTime} onChange={v => set({ onsiteTime: v })} placeholder="Start time" style={{ width: 120 }} ariaLabel="Onsite time" />
             </FormRow>
             <FormRow label="Trucks"><TextInput value={form.trucks} onChange={v => set({ trucks: v })} placeholder="Truck # or na" style={{ width: 150 }} ariaLabel="Trucks" /></FormRow>
-            <FormRow label="# of men" hint={`Leave blank to use the crew count (${persons})`}>
+            <FormRow label="# of men" hint={`Crew only — leave blank to use the crew count (${persons})${driverCount ? `. Drivers (${driverCount}) are counted separately` : ''}`}>
               <TextInput value={form.numMen} onChange={v => set({ numMen: v })} placeholder={String(persons)} style={{ width: 80, textAlign: 'center' }} ariaLabel="Number of men" />
             </FormRow>
             <FormRow label="Called in by">
@@ -182,6 +199,7 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
             </FormRow>
             <FormRow stacked label="Trash coming back"><TextInput value={form.trash} onChange={v => set({ trash: v })} placeholder="What’s coming back, if anything" /></FormRow>
             <FormRow stacked label="Driver emptying truck & W/H arrival"><TextInput value={form.driverReturn} onChange={v => set({ driverReturn: v })} placeholder="Driver and about when" /></FormRow>
+            <FormRow label="Job costed" hint="Job is done and costed"><Switch checked={form.costed} onChange={v => set({ costed: v })} ariaLabel="Job costed" /></FormRow>
             <FormRow label="Cancelled" hint="Shows struck through"><Switch checked={form.cancelled} onChange={v => set({ cancelled: v })} ariaLabel="Cancelled" /></FormRow>
           </Group>
 
@@ -191,10 +209,23 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
             <DayChips value={[targetDay]} onToggle={d => { setTargetDay(d); setAlsoDays(a => a.filter(x => x !== d)); }} dateOf={dateOf} />
             <div style={{ fontSize: 13, color: A.label2, margin: '14px 0 8px' }}>Also copy to</div>
             <DayChips value={alsoDays} disabled={[targetDay]} onToggle={d => setAlsoDays(a => a.includes(d) ? a.filter(x => x !== d) : [...a, d])} dateOf={dateOf} />
-            {alsoDays.length > 0 && <div style={{ fontSize: 12, color: A.label3, marginTop: 8 }}>Copies are separate jobs — edit each day on its own after saving.</div>}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+              <TintedButton onClick={() => setMonthOpen(o => !o)} color={SYS.indigo} style={{ fontSize: 14 }}>
+                <Icon name="calendar" size={15} weight={2.2} />{monthOpen ? 'Hide month' : 'Copy across the month…'}
+              </TintedButton>
+              {alsoDates.length > 0 && <span className="tnum" style={{ fontSize: 13, color: A.label2 }}>{alsoDates.length} {alsoDates.length === 1 ? 'date' : 'dates'} picked on the calendar
+                <PlainButton onClick={() => setAlsoDates([])} style={{ fontSize: 13, padding: '0 6px', display: 'inline' }}>Clear</PlainButton></span>}
+            </div>
+            {(alsoDays.length > 0 || alsoDates.length > 0) && <div style={{ fontSize: 12, color: A.label3, marginTop: 8 }}>Copies are separate jobs — edit each day on its own after saving.{alsoDates.length > 0 ? ' Every week that gets a copy is backed up first.' : ''}</div>}
           </Group>
         </div>
 
+        {monthOpen && (
+          <div style={{ gridColumn: '1 / -1', order: 1 }}>
+            <MonthDatesPicker anchor={dayData?.date || week?.[dayName]?.date} skip={dayData?.date} selected={alsoDates} weeksCache={weeksCache} requestWeek={requestWeek}
+              canWriteDate={canWriteDate} customer={form.customer} onChange={setAlsoDates} isMobile={isMobile} />
+          </div>
+        )}
         <div>
           <CrewPicker dayData={dayData} crew={form.crew} setCrew={crew => set({ crew })} jobId={form.id} onsiteTime={form.onsiteTime} poJob={form.poJob} />
         </div>
@@ -213,6 +244,81 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
         <FilledButton onClick={save} disabled={busy}>{busy ? <><Spinner size={14} color="#fff" />Saving…</> : job ? 'Save changes' : 'Add job'}</FilledButton>
       </div>
     </Sheet>
+  );
+}
+
+// ── Month calendar for copying a job across a month ──────────
+// Shows the whole month's schedule (jobs and men per day, first customers)
+// so the scheduler can see what is already booked while picking dates.
+function MonthDatesPicker({ anchor, skip, selected, onChange, weeksCache, requestWeek, canWriteDate = () => true, customer, isMobile }) {
+  const start = anchor ? new Date(anchor + 'T12:00:00') : new Date();
+  const [cursor, setCursor] = useState(() => new Date(start.getFullYear(), start.getMonth(), 1));
+  const y = cursor.getFullYear(), m = cursor.getMonth();
+  const dim = new Date(y, m + 1, 0).getDate();
+  const iso = d => `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const sats = useMemo(() => {
+    const out = new Set();
+    for (let d = 1; d <= dim; d++) { const x = new Date(y, m, d, 12); x.setDate(x.getDate() + (6 - x.getDay())); out.add(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`); }
+    return [...out];
+  }, [y, m, dim]);
+  useEffect(() => { sats.forEach(k => requestWeek?.(k, { once: true })); }, [sats.join('|')]); // eslint-disable-line
+  const byDate = useMemo(() => {
+    const mp = new Map();
+    for (const k of sats) for (const d of DAY_ORDER) { const dd = weeksCache?.[k]?.[d]; if (dd?.date) mp.set(dd.date, dd); }
+    return mp;
+  }, [weeksCache, sats]);
+  const sel = new Set(selected);
+  const pickable = ds => ds !== skip && canWriteDate(ds);
+  const toggle = ds => { if (!pickable(ds)) return; onChange(sel.has(ds) ? selected.filter(x => x !== ds) : [...selected, ds].sort()); };
+  const allDates = Array.from({ length: dim }, (_, i) => iso(i + 1));
+  const setMany = (list, on) => { const s2 = new Set(selected); for (const ds of list) if (pickable(ds)) on ? s2.add(ds) : s2.delete(ds); onChange([...s2].sort()); };
+  const weekdays = allDates.filter(ds => { const w = new Date(ds + 'T12:00:00').getDay(); return w >= 1 && w <= 5; });
+  const sameDow = anchor ? allDates.filter(ds => new Date(ds + 'T12:00:00').getDay() === new Date(anchor + 'T12:00:00').getDay()) : [];
+  const lead = new Date(y, m, 1).getDay();
+  const cells = [...Array(lead).fill(null), ...allDates];
+  const picked = allDates.filter(ds => sel.has(ds)).length;
+  return (
+    <Group style={{ background: A.cell2, padding: '12px 14px', marginBottom: 4 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+        <PlainButton onClick={() => setCursor(new Date(y, m - 1, 1))} ariaLabel="Previous month" style={{ padding: '0 4px' }}><Icon name="chevronLeft" size={16} weight={2.4} /></PlainButton>
+        <span style={{ fontSize: 16, fontWeight: 700, minWidth: 140, textAlign: 'center' }}>{cursor.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</span>
+        <PlainButton onClick={() => setCursor(new Date(y, m + 1, 1))} ariaLabel="Next month" style={{ padding: '0 4px' }}><Icon name="chevronRight" size={16} weight={2.4} /></PlainButton>
+        <span className="tnum" style={{ fontSize: 13, color: A.label2 }}>{picked} picked this month</span>
+        <span style={{ flex: 1 }} />
+        <PlainButton onClick={() => setMany(weekdays, true)} style={{ fontSize: 13 }}>All weekdays</PlainButton>
+        {anchor && <PlainButton onClick={() => setMany(sameDow, true)} style={{ fontSize: 13 }}>Every {DAY_ORDER[new Date(anchor + 'T12:00:00').getDay()]}</PlainButton>}
+        <PlainButton onClick={() => setMany(allDates, false)} color={SYS.red} style={{ fontSize: 13 }}>Clear month</PlainButton>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0,1fr))', gap: 4 }}>
+        {DAY_ORDER.map(d => <div key={d} style={{ fontSize: 11, fontWeight: 600, color: A.label3, textAlign: 'center' }}>{isMobile ? d[0] : short(d)}</div>)}
+        {cells.map((ds, i) => {
+          if (!ds) return <div key={`b${i}`} />;
+          const dd = byDate.get(ds);
+          const act = (dd?.jobs || []).filter(j => !j.cancelled);
+          const men = act.reduce((t, j) => t + (Number(j.numMen) || 0), 0);
+          const on = sel.has(ds);
+          const isSrc = ds === skip;
+          const can = pickable(ds);
+          const already = customer && act.some(j => String(j.customer || '').trim().toLowerCase() === customer.trim().toLowerCase());
+          const tip = isSrc ? 'This job’s own day' : !can ? 'Before the site schedule starts — can’t add here' : act.map(j => `#${j.num} ${j.customer}`).join('\n') || 'No jobs yet';
+          return (
+            <button key={ds} type="button" onClick={() => toggle(ds)} disabled={!can} aria-pressed={on} title={tip} className="ap-btn ap-press" style={{
+              minHeight: isMobile ? 52 : 84, textAlign: 'left', padding: '5px 6px', borderRadius: 9, cursor: can ? 'pointer' : 'default', overflow: 'hidden',
+              border: `1.5px solid ${on ? A.tint : isSrc ? SYS.green : 'transparent'}`, background: on ? tint(SYS.blue, 0.18) : A.fill4, color: A.label, opacity: can || isSrc ? 1 : 0.4 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <span className="tnum" style={{ fontSize: 13, fontWeight: 600 }}>{Number(ds.slice(8))}</span>
+                {on && <Icon name="checkmark" size={11} weight={2.8} color={SYS.blue} />}
+                {already && <span title="This job is already on this day" style={{ width: 6, height: 6, borderRadius: '50%', background: SYS.green, marginLeft: 'auto' }} />}
+              </div>
+              <div className="tnum" style={{ fontSize: 10.5, color: act.length ? A.label2 : A.label3 }}>{dd ? `${act.length} jobs · ${men} men` : '…'}</div>
+              {!isMobile && act.slice(0, 3).map(j => <div key={j.id || j.num} style={{ fontSize: 10.5, color: A.label3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{j.customer}</div>)}
+              {!isMobile && act.length > 3 && <div style={{ fontSize: 10.5, color: A.label3 }}>+{act.length - 3} more</div>}
+            </button>
+          );
+        })}
+      </div>
+      <div style={{ fontSize: 12, color: A.label3, marginTop: 8 }}>Tap days to copy this job onto them. Green outline is this job’s own day; a green dot means the same customer is already booked that day.</div>
+    </Group>
   );
 }
 
@@ -270,9 +376,31 @@ function CrewPicker({ dayData, crew, setCrew, jobId, onsiteTime, poJob }) {
     if (uses.length) return 'other';
     return 'free';
   };
-  const add = name => { if (!chosen.has(lc(name))) setCrew([...crew, name]); };
+  const add = (name, asDriver = false) => { if (!chosen.has(lc(name))) setCrew([...crew, asDriver ? `${canonicalName(name)}-T` : name]); };
   const remove = i => setCrew(crew.filter((_, x) => x !== i));
   const toggleDriver = i => setCrew(crew.map((n, x) => x !== i ? n : hasDriverTag(n) ? canonicalName(n) : `${canonicalName(n)}-T`));
+  // Indexes into `crew`, split into the crew list and the drivers list
+  const crewIdx = crew.map((n, i) => i).filter(i => !hasDriverTag(crew[i]));
+  const driverIdx = crew.map((n, i) => i).filter(i => hasDriverTag(crew[i]));
+  const chosenChip = i => {
+    const n = crew[i];
+    const drv = hasDriverTag(n);
+    return (
+      <span key={`${n}-${i}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 2, background: tint(drv ? SYS.purple : SYS.blue, 0.2), borderRadius: 999, padding: '3px 4px 3px 10px', fontSize: 14 }}>
+        <span style={{ fontWeight: 500 }}>{canonicalName(n) || n}</span>
+        {!isNonPerson(n) && (
+          <button type="button" onClick={() => toggleDriver(i)} aria-pressed={drv} title={drv ? 'Driving — tap to move back to crew' : 'Move to drivers'} className="ap-btn ap-press"
+            style={{ border: 'none', background: drv ? SYS.purple : 'transparent', color: drv ? '#fff' : A.label2, borderRadius: 999, padding: '2px 6px', marginLeft: 4, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}>
+            <Icon name="truck" size={13} weight={2} />
+          </button>
+        )}
+        <button type="button" onClick={() => remove(i)} aria-label={`Remove ${canonicalName(n) || n}`} className="ap-btn ap-press"
+          style={{ border: 'none', background: 'transparent', color: A.label2, padding: '2px 5px', cursor: 'pointer', display: 'inline-flex' }}>
+          <Icon name="xmark" size={13} weight={2.4} />
+        </button>
+      </span>
+    );
+  };
 
   const crews = Object.entries(dayData?.crews || {});
   const groups = [
@@ -292,27 +420,20 @@ function CrewPicker({ dayData, crew, setCrew, jobId, onsiteTime, poJob }) {
 
   return (
     <div>
-      <SectionHeader right={`${crew.filter(n => !isNonPerson(n)).length} on this job`}>Crew</SectionHeader>
+      <SectionHeader right={`${crewIdx.filter(i => !isNonPerson(crew[i])).length} crew`}>Crew</SectionHeader>
       <Group style={{ background: A.cell2, padding: '10px 12px' }}>
-        {crew.length === 0
+        {crewIdx.length === 0
           ? <div style={{ fontSize: 14, color: A.label3, padding: '4px 2px' }}>Tap names below to add them.</div>
-          : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {crew.map((n, i) => (
-                <span key={`${n}-${i}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 2, background: tint(SYS.blue, 0.2), borderRadius: 999, padding: '3px 4px 3px 10px', fontSize: 14 }}>
-                  <span style={{ fontWeight: 500 }}>{canonicalName(n) || n}</span>
-                  {!isNonPerson(n) && (
-                    <button type="button" onClick={() => toggleDriver(i)} aria-pressed={hasDriverTag(n)} title={hasDriverTag(n) ? 'Driving — tap to unset' : 'Mark as driving'} className="ap-btn ap-press"
-                      style={{ border: 'none', background: hasDriverTag(n) ? SYS.purple : 'transparent', color: hasDriverTag(n) ? '#fff' : A.label2, borderRadius: 999, padding: '2px 6px', marginLeft: 4, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}>
-                      <Icon name="truck" size={13} weight={2} />
-                    </button>
-                  )}
-                  <button type="button" onClick={() => remove(i)} aria-label={`Remove ${n}`} className="ap-btn ap-press"
-                    style={{ border: 'none', background: 'transparent', color: A.label2, padding: '2px 5px', cursor: 'pointer', display: 'inline-flex' }}>
-                    <Icon name="xmark" size={13} weight={2.4} />
-                  </button>
-                </span>
-              ))}
-            </div>}
+          : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{crewIdx.map(chosenChip)}</div>}
+      </Group>
+      <SectionHeader style={{ marginTop: 14 }} right={`${driverIdx.length} ${driverIdx.length === 1 ? 'driver' : 'drivers'}`}>Drivers</SectionHeader>
+      <Group style={{ background: tint(SYS.purple, 0.08), padding: '10px 12px' }}>
+        {driverIdx.length === 0
+          ? <div style={{ fontSize: 14, color: A.label3, padding: '4px 2px', display: 'flex', alignItems: 'center', gap: 6 }}>Tap <Icon name="truck" size={14} weight={2} /> on a crew name to move them here. Names from the Drivers pool land here.</div>
+          : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{driverIdx.map(chosenChip)}</div>}
+        <div style={{ fontSize: 12, color: A.label3, marginTop: 8 }}>Drivers are counted apart from the crew.</div>
+      </Group>
+      <Group style={{ background: A.cell2, padding: '10px 12px', marginTop: 10 }}>
         <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
           <TextInput value={custom} onChange={setCustom} placeholder="Add a name or label (Stop 1, IOI…)" style={{ height: 34, fontSize: 14 }}
             ariaLabel="Add a name not on the roster" />
@@ -346,7 +467,7 @@ function CrewPicker({ dayData, crew, setCrew, jobId, onsiteTime, poJob }) {
                 )}
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {names.map(n => <PersonChip key={n.name} name={n.name} qual={n.qual} bold={n.foreman} status={statusOf(n.name)} uses={usage.get(lc(n.name))} out={outSet.get(lc(n.name))} onAdd={() => add(n.name)} />)}
+                {names.map(n => <PersonChip key={n.name} name={n.name} qual={n.qual} bold={n.foreman} status={statusOf(n.name)} uses={usage.get(lc(n.name))} out={outSet.get(lc(n.name))} onAdd={() => add(n.name, g.key === 'drivers')} />)}
               </div>
             </Group>
           );
@@ -396,7 +517,7 @@ function PersonChip({ name, qual, bold, status, uses, out, onAdd }) {
 const QUALS = ['', 'T', 'V', 'A', 'T/V'];
 const POOL_TITLES = { laborers: 'Laborers', drivers: 'Drivers', extra: 'Extra' };
 
-export function RosterEditorSheet({ open, onClose, roster, onSave, isMobile }) {
+export function RosterEditorSheet({ open, onClose, roster, onSave, isMobile, profiles }) {
   const [model, setModel] = useState(() => rosterToModel(roster));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
@@ -414,6 +535,9 @@ export function RosterEditorSheet({ open, onClose, roster, onSave, isMobile }) {
     if (!t) return;
     update(m => { const src = listOf(m, where); const i = src.findIndex(p => p.key === key); if (i < 0) return; const [p] = src.splice(i, 1); listOf(m, t.where).push(p); });
   }
+  // People with a profile who aren't anywhere on the roster being edited
+  const onModel = new Set([...model.crews.flatMap(c => [c.foreman, ...c.members.map(m => m.name)]), ...Object.values(model.pools).flat().map(m => m.name), ...model.unassigned.map(m => m.name)].map(n => String(n).trim().toLowerCase()));
+  const offRoster = (profiles?.people || []).filter(p => !onModel.has(String(p.rosterName).trim().toLowerCase())).sort((a, b) => a.rosterName.localeCompare(b.rosterName));
   async function save() {
     const r = modelToRoster(model);
     const names = [...r.crews.flatMap(c => [c.foreman, ...c.members.map(m => m.name)]), ...Object.values(r.pools).flat().map(m => m.name), ...r.unassigned.map(m => m.name)];
@@ -448,9 +572,17 @@ export function RosterEditorSheet({ open, onClose, roster, onSave, isMobile }) {
           </button>
         </div>
       ))}
-      <PlainButton onClick={() => update(m => { listOf(m, where).push({ key: newId(), name: '', qual: '' }); })} style={{ fontSize: 14, paddingLeft: 0, marginTop: 2 }}>
-        <Icon name="plus" size={14} weight={2.4} />Add person
-      </PlainButton>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2, flexWrap: 'wrap' }}>
+        <PlainButton onClick={() => update(m => { listOf(m, where).push({ key: newId(), name: '', qual: '' }); })} style={{ fontSize: 14, paddingLeft: 0 }}>
+          <Icon name="plus" size={14} weight={2.4} />Add person
+        </PlainButton>
+        {offRoster.length > 0 && (
+          <SelectField value="" onChange={v => { if (v) update(m => { listOf(m, where).push({ key: newId(), name: v, qual: '' }); }); }} ariaLabel="Add someone from People" style={{ width: isMobile ? 170 : 210 }}>
+            <option value="">Add from People…</option>
+            {offRoster.map(p => <option key={p.rosterName} value={p.rosterName}>{p.rosterName}{p.displayName && p.displayName !== p.rosterName ? ` (${p.displayName})` : ''}</option>)}
+          </SelectField>
+        )}
+      </div>
     </Group>
   );
 

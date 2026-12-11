@@ -50,6 +50,24 @@ export function canonicalName(name){
 // True only for tokens that are NOT people at all: stop labels, or a bare
 // qualifier with no name in front of it. "Rich-t" is a person and returns false.
 export function isDriverTag(name){ return /^-\s*[tvTV]$/.test(String(name).trim()); }
+// Split a job's crew into the regular crew and the drivers ("-T"/"-V" on
+// the name). Drivers are counted on their own, apart from the crew count.
+export function splitCrew(crew){
+  const people=[],drivers=[],labels=[];
+  for(const n of crew||[]){
+    if(isNonPerson(n)){ labels.push(n); continue; }
+    (hasDriverTag(n)?drivers:people).push(n);
+  }
+  return {people,drivers,labels};
+}
+// Headcount check: "# of men" may count the crew alone (site weeks) or the
+// crew plus drivers (hand-kept log books). Either one matches.
+export function headcountMismatch(job){
+  if(job.cancelled||job.numMen==null) return false;
+  const {people,drivers}=splitCrew(job.crew);
+  const all=people.length+drivers.length;
+  return all>0&&job.numMen!==all&&job.numMen!==people.length;
+}
 export function isNonPerson(name){
   const s=String(name).trim();
   if(isStopLabel(s)) return true;
@@ -212,7 +230,7 @@ export function hasTruck(t){ return !!t&&!/^(na|n\/a)$/i.test(String(t).trim());
 // location, PO, PM, trucks, job #, crew), or — for multi-word queries —
 // when every word appears somewhere ("phil hilton" finds Phil's Hilton job).
 export function jobHaystack(job){
-  return [job.customer,job.location,job.poJob,job.calledIn,job.trucks,job.num!=null?`#${job.num}`:null,...(job.crew||[]),job.notes]
+  return [job.customer,job.location,job.poJob,job.calledIn,job.trucks,job.num!=null?`#${job.num}`:null,...(job.crew||[]),job.notes,job.internalNotes]
     .filter(v=>v!=null&&v!=="").map(String).join("  ").toLowerCase();
 }
 export function jobMatchesQuery(job,q){

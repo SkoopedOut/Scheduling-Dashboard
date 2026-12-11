@@ -309,7 +309,7 @@ function crewSummary(job, q, leadsMap) {
   return { names, lead };
 }
 
-function MonthJobRow({ entry, first, q, onOpenDay, showDate, leads }) {
+export function MonthJobRow({ entry, first, q, onOpenDay, showDate, leads }) {
   const { job } = entry;
   const ot = !job.cancelled && isOvertimeStart(job.onsiteTime);
   const accent = job.cancelled ? SYS.red : ot ? SYS.yellow : PM_COLORS[(job.calledIn || '').toUpperCase()] || A.cell3;
@@ -331,6 +331,7 @@ function MonthJobRow({ entry, first, q, onOpenDay, showDate, leads }) {
           <div style={{ fontSize: 15, fontWeight: 600, textDecoration: job.cancelled ? 'line-through' : 'none' }}>
             <Highlight text={job.customer} q={q} />
             {ot && <Capsule color={SYS.yellow} size={10} style={{ marginLeft: 7 }}>OT</Capsule>}
+            {job.costed && !job.cancelled && <Capsule color={SYS.green} size={10} style={{ marginLeft: 7 }}>Job costed</Capsule>}
             {job.cancelled && <Capsule color={SYS.red} size={10} style={{ marginLeft: 7 }}>Cancelled</Capsule>}
           </div>
           <div style={{ fontSize: 13, color: A.label2, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>

@@ -2,8 +2,9 @@ import { useState, useEffect, useMemo } from 'react';
 import {
   loadProfiles, saveProfiles, emptyStore, collectRosterNames, mergeRosterNames,
   upsertProfile, removeProfile, blankProfile, validateProfile, formatPhone,
-  profileCompleteness, rosterKey, ROLES, ROLE_LABEL,
+  profileCompleteness, rosterKey, ROLES, ROLE_LABEL, isHidden, rosterPlace, placeOnRoster,
 } from './profiles.js';
+import { snapshotFile } from './weekStore.js';
 import { SYS } from './scheduleUtils.js';
 import { A, tint, Icon, Capsule, Avatar, Group, SectionFooter, SearchField, Segmented, ChipBar, TextInput, SelectField, FilledButton, GrayButton, PlainButton, Spinner, Ring, EmptyState } from './ui/apple.jsx';
 
@@ -29,7 +30,44 @@ function Field({ label, hint, error, children, wide }) {
   );
 }
 
-function Editor({ profile, rosterInfo, onSave, onCancel, onDelete }) {
+const POOL_LABEL = { laborers: 'Laborers', drivers: 'Drivers', extra: 'Extra' };
+
+// Put someone on a crew or pool of the site roster (every week from 2027)
+function CrewField({ name, roster, onSaveRoster }) {
+  const current = rosterPlace(roster, name);
+  const [place, setPlace] = useState(current);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { setPlace(rosterPlace(roster, name)); }, [roster, name]);
+  if (!roster) return (
+    <Field wide label="Crew" hint="The site roster starts with the 2027 schedule. Open any 2027 week once, then crews can be set here.">
+      <SelectField value="" onChange={() => {}} ariaLabel="Crew"><option value="">Not available yet</option></SelectField>
+    </Field>
+  );
+  if (current.startsWith('foreman:')) return <Field wide label="Crew" hint="Leads this crew. Change crews in Edit roster."><TextInput value={`Foreman — ${current.slice(8)}’s crew`} readOnly /></Field>;
+  const save = async () => {
+    setBusy(true); setMsg(null);
+    let res;
+    try { res = await onSaveRoster(placeOnRoster(roster, name, place)); } catch (e) { res = e.message; }
+    setBusy(false);
+    setMsg(res === true ? { ok: true, t: place ? 'Saved to the roster for every week.' : 'Taken off the roster.' } : { ok: false, t: String(res) });
+  };
+  return (
+    <Field wide label="Crew" error={msg && !msg.ok ? msg.t : null} hint={msg?.ok ? msg.t : 'Where they sit on the roster for every 2027 week. Saves right away.'}>
+      <div style={{ display: 'flex', gap: 6, maxWidth: 460 }}>
+        <SelectField value={place} onChange={setPlace} ariaLabel="Crew" style={{ flex: 1 }}>
+          <option value="">Not on the roster</option>
+          {(roster.crews || []).map(c => <option key={c.foreman} value={`crew:${c.foreman}`}>{c.foreman}’s crew</option>)}
+          {Object.keys(POOL_LABEL).map(p => <option key={p} value={`pool:${p}`}>{POOL_LABEL[p]} pool</option>)}
+          <option value="unassigned">Unassigned</option>
+        </SelectField>
+        {place !== current && <FilledButton onClick={save} disabled={busy}>{busy ? <Spinner size={14} color="#fff" /> : 'Save crew'}</FilledButton>}
+      </div>
+    </Field>
+  );
+}
+
+function Editor({ profile, rosterInfo, onSave, onCancel, onDelete, roster, onSaveRoster }) {
   const [draft, setDraft] = useState(profile);
   const [touched, setTouched] = useState(false);
   useEffect(() => { setDraft(profile); setTouched(false); }, [profile]);
@@ -54,6 +92,7 @@ function Editor({ profile, rosterInfo, onSave, onCancel, onDelete }) {
         <Field label="Other spellings" hint="Separate with commas — for job-row spellings that don’t match.">
           <TextInput value={(draft.aliases || []).join(', ')} placeholder="Nicknames or other spellings" onChange={v => set('aliases', v.split(',').map(x => x.trim()).filter(Boolean))} />
         </Field>
+        {onSaveRoster && <CrewField name={draft.rosterName} roster={roster} onSaveRoster={onSaveRoster} />}
         <Field label="Notes" wide><TextInput value={draft.notes} onChange={v => set('notes', v)} /></Field>
       </div>
 
@@ -71,13 +110,13 @@ function Editor({ profile, rosterInfo, onSave, onCancel, onDelete }) {
         <GrayButton onClick={onCancel}>Cancel</GrayButton>
         {touched && <span style={{ fontSize: 13, color: SYS.orange }}>Unsaved changes</span>}
         <div style={{ flex: 1 }} />
-        <PlainButton color={SYS.red} onClick={() => { if (window.confirm(`Remove ${draft.rosterName}’s profile?`)) onDelete(draft.rosterName); }}><Icon name="trash" size={16} weight={2} />Remove</PlainButton>
+        <PlainButton color={SYS.red} onClick={() => onDelete(draft.rosterName)}><Icon name="trash" size={16} weight={2} />Remove</PlainButton>
       </div>
     </div>
   );
 }
 
-export default function ProfilesPanel({ weekData, onClose, onStoreChange }) {
+export default function ProfilesPanel({ weekData, onClose, onStoreChange, siteRoster, loadSiteRoster, onSaveRoster }) {
   const [store, setStore] = useState(emptyStore());
   const [status, setStatus] = useState('loading');
   const [error, setError] = useState(null);
@@ -85,6 +124,9 @@ export default function ProfilesPanel({ weekData, onClose, onStoreChange }) {
   const [editing, setEditing] = useState(null);
   const [filter, setFilter] = useState('');
   const [showOnly, setShowOnly] = useState('all');
+  const [newName, setNewName] = useState('');
+  const [notice, setNotice] = useState(null);
+  useEffect(() => { loadSiteRoster?.(); }, []); // eslint-disable-line
 
   const rosterNames = useMemo(() => collectRosterNames(weekData, store), [weekData, store]);
   const rosterByKey = useMemo(() => {
@@ -124,15 +166,43 @@ export default function ProfilesPanel({ weekData, onClose, onStoreChange }) {
     onStoreChange?.(next);
   };
 
-  const handleDelete = (rosterName) => {
+  // Remove = delete the profile, take the name off this list, and take
+  // them off the site roster (when they are on it as a crew member/pool).
+  const handleDelete = async (rosterName) => {
+    const place = siteRoster ? rosterPlace(siteRoster, rosterName) : '';
+    const leads = place.startsWith('foreman:');
+    const onRoster = place && !leads;
+    const msg = `Remove ${rosterName}?\n\nThis deletes their profile and takes them off the People list`
+      + (onRoster ? ', and takes them off the roster for every 2027 week (a backup copy of the roster is saved first).' : '.')
+      + (leads ? `\n\n${rosterName} leads a crew, so they stay on the roster — change that in Edit roster.` : '')
+      + '\n\nOld log books are not changed.';
+    if (!window.confirm(msg)) return;
+    if (onRoster) {
+      let res;
+      try { res = await onSaveRoster(placeOnRoster(siteRoster, rosterName, '')); } catch (e) { res = e.message; }
+      if (res !== true) { setError(`${rosterName} wasn’t removed: ${res}`); return; }
+    }
     const next = removeProfile(store, rosterName);
-    setStore(next); setDirty(true); setEditing(null);
+    setStore(next); setDirty(true); setEditing(null); setError(null);
+    setNotice(`${rosterName} removed${onRoster ? ' from People and the roster' : ''}. Choose Save to SharePoint to keep the profile change.`);
+    onStoreChange?.(next);
+  };
+
+  const addPerson = () => {
+    const n = newName.trim().replace(/\s+/g, ' ');
+    if (!n) return;
+    const k = rosterKey(n);
+    if (store.byKey[k] && rosterKey(store.byKey[k].rosterName) === k) { setEditing(k); setNewName(''); return; }
+    const next = upsertProfile(store, { ...blankProfile(n), updatedAt: new Date().toISOString() });
+    setStore(next); setDirty(true); setEditing(k); setNewName(''); setError(null);
     onStoreChange?.(next);
   };
 
   const persist = async () => {
-    setStatus('saving'); setError(null);
+    setStatus('saving'); setError(null); setNotice(null);
     try {
+      // Keep a copy of the current file before overwriting it
+      await snapshotFile('Schedule/installers.json');
       const saved = await saveProfiles(store);
       setStore(saved); setDirty(false); setStatus('ready');
       onStoreChange?.(saved);
@@ -155,6 +225,8 @@ export default function ProfilesPanel({ weekData, onClose, onStoreChange }) {
   const rows = useMemo(() => {
     const byKey = new Map();
     for (const r of rosterNames) {
+      // Removed on purpose — stays off the list unless they get a profile again
+      if (isHidden(store, r.name) && !store.byKey[r.key]) continue;
       byKey.set(r.key, { key: r.key, name: r.name, roster: r, profile: store.byKey[r.key] || null });
     }
     for (const p of store.people) {
@@ -175,9 +247,10 @@ export default function ProfilesPanel({ weekData, onClose, onStoreChange }) {
   }, [rosterNames, store, filter, showOnly]);
 
   const stats = useMemo(() => {
-    const total = rosterNames.length;
-    const withProfile = rosterNames.filter(r => store.byKey[r.key]).length;
-    const complete = rosterNames.filter(r => {
+    const listed = rosterNames.filter(r => store.byKey[r.key] || !isHidden(store, r.name));
+    const total = listed.length;
+    const withProfile = listed.filter(r => store.byKey[r.key]).length;
+    const complete = listed.filter(r => {
       const p = store.byKey[r.key];
       return p && profileCompleteness(p).complete;
     }).length;
@@ -208,6 +281,10 @@ export default function ProfilesPanel({ weekData, onClose, onStoreChange }) {
         <div role="alert" style={{ background: tint(SYS.red, 0.14), color: SYS.red, borderRadius: 12, padding: '11px 14px', fontSize: 14, marginBottom: 14 }}>{error}</div>
       )}
 
+      {notice && !error && (
+        <div role="status" style={{ background: tint(SYS.green, 0.14), color: A.label, borderRadius: 12, padding: '11px 14px', fontSize: 14, marginBottom: 14 }}>{notice}</div>
+      )}
+
       {status === 'loading' && <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: A.label2, fontSize: 14, padding: '20px 0' }}><Spinner size={16} />Loading profiles…</div>}
 
       {status !== 'loading' && (
@@ -220,6 +297,11 @@ export default function ProfilesPanel({ weekData, onClose, onStoreChange }) {
               ? <div style={{ width: '100%' }}><ChipBar options={filters} value={showOnly} onChange={setShowOnly} ariaLabel="Show" /></div>
               : <Segmented options={filters} value={showOnly} onChange={setShowOnly} ariaLabel="Show" style={{ width: 460 }} />}
             <PlainButton onClick={addMissing}><Icon name="plus" size={16} weight={2.4} />Add everyone on this week’s schedule</PlainButton>
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 14, maxWidth: 520 }}>
+            <TextInput value={newName} onChange={setNewName} placeholder="New person — name as the schedule spells it" ariaLabel="New person’s name"
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addPerson(); } }} style={{ height: 36 }} />
+            <GrayButton onClick={addPerson} disabled={!newName.trim()}><Icon name="plus" size={15} weight={2.4} />Add person</GrayButton>
           </div>
 
           {unmatched.length > 0 && (
@@ -266,7 +348,8 @@ export default function ProfilesPanel({ weekData, onClose, onStoreChange }) {
                   </button>
                   {isEditing && (
                     <div style={{ padding: '4px 16px 0' }}>
-                      <Editor profile={p || blankProfile(row.name)} rosterInfo={row.roster} onSave={handleSave} onCancel={() => setEditing(null)} onDelete={handleDelete} />
+                      <Editor profile={p || blankProfile(row.name)} rosterInfo={row.roster} onSave={handleSave} onCancel={() => setEditing(null)} onDelete={handleDelete}
+                        roster={siteRoster} onSaveRoster={onSaveRoster} />
                     </div>
                   )}
                 </div>

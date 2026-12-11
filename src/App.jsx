@@ -12,12 +12,12 @@ function PanelFallback(){
 }
 import { fetchScheduleFromSharePoint } from './sharepoint.js';
 import { isStoreWeek, STORE_START_SAT, loadStoreWeek, saveStoreWeek, cloneWeek, composeWeek, emptyRoster, rosterFromWeek,
-  loadRoster, saveRoster, createSeason, rebuildBackups, seasonSaturdays, listStoreWeeks } from './weekStore.js';
-import { upsertJob, deleteJob, setOut, setNotes } from './weekEdits.js';
+  loadRoster, saveRoster, createSeason, rebuildBackups, seasonSaturdays, listStoreWeeks, snapshotFile, dataPath, ROSTER_PATH } from './weekStore.js';
+import { upsertJob, deleteJob, setOut, setNotes, addCopies, datesByWeek } from './weekEdits.js';
 import { EditBar, SeasonPanel, JobEditorSheet, RosterEditorSheet, OutSheet, NotesSheet } from './editing/WeekEditing.jsx';
 import {
   DAY_ORDER, PM_COLORS, SYS, foremanColor, REFRESH_MS, getTodayDayName, formatDate, getWeekLabel, getSaturdayKey,
-  satKeyToLabel, isStopLabel, isNonPerson, canonicalName, isOvertimeStart, prevWeekSatKey, hasTruck, todayIso, isoDate,
+  satKeyToLabel, isStopLabel, isNonPerson, canonicalName, isOvertimeStart, prevWeekSatKey, hasTruck, todayIso, isoDate, splitCrew,
 } from './scheduleUtils.js';
 import { A, APPLE_CSS, Icon, Segmented, Spinner, QualBadge, PMBadge, FolderIcon, Capsule, TintedButton, CircleButton, PlainButton, tint } from './ui/apple.jsx';
 import SchedulePage, { WeekStrip } from './SchedulePage.jsx';
@@ -156,6 +156,7 @@ export default function App(){
   const masterPromise=useRef(null);
   const [seasonStatus,setSeasonStatus]=useState({});
   const weeksCacheRef=useRef(weeksCache);
+  const editSatRef=useRef(null);
   useEffect(()=>{weeksCacheRef.current=weeksCache;},[weeksCache]);
   // Schedule search: query + Day/Month scope + month view (jobs or a role) + open person.
   // Lives here so it survives switching tabs.
@@ -344,10 +345,10 @@ export default function App(){
   // ── Editing (site-owned weeks) ─────────────────────────────
   // `mutate` is a pure edit on a copy of the week. If someone else saved
   // first, the latest copy is loaded and the same edit is replayed once.
-  async function editWeek(satKey,mutate){
-    setSaveState({status:"saving"});
-    let base=weeksCache[satKey]||{};
-    let meta=storeMeta[satKey]||{};
+  async function editWeek(satKey,mutate,{base:givenBase,meta:givenMeta,quiet=false}={}){
+    if(!quiet) setSaveState({status:"saving"});
+    let base=givenBase||weeksCache[satKey]||{};
+    let meta=givenMeta||storeMeta[satKey]||{};
     for(let attempt=0;attempt<2;attempt++){
       try{
         const next=mutate(cloneWeek(base));
@@ -357,26 +358,54 @@ export default function App(){
         ingestWeek(satKey,week);
         setWeekStatus(st=>({...st,[satKey]:"loaded"}));
         if(satKey===currentWeekSatRef.current) setFileMeta(m);
-        setSaveState({status:"saved",backup,at:Date.now()});
-        return true;
+        if(!quiet) setSaveState({status:"saved",backup,at:Date.now()});
+        return quiet?{ok:true,backup}:true;
       }catch(e){
         if(e.conflict&&attempt===0){
           try{
             const fresh=await loadStoreWeek(satKey,masterRef.current?.roster);
             meta=fresh._meta||{}; delete fresh._meta; base=fresh;
             continue;
-          }catch(e2){ setSaveState({status:"error",message:e2.message}); return false; }
+          }catch(e2){ if(!quiet) setSaveState({status:"error",message:e2.message}); return quiet?{ok:false,error:e2.message}:false; }
         }
-        setSaveState({status:"error",message:e.message});
-        return false;
+        if(!quiet) setSaveState({status:"error",message:e.message});
+        return quiet?{ok:false,error:e.message}:false;
       }
     }
     return false;
+  }
+  // Save a job, then copy it onto dates in other weeks (month-wide add).
+  // Each other week is read fresh from SharePoint and copied to Snapshots
+  // before it is changed; a week whose backup copy fails is left alone.
+  async function saveJobWithCopies(day,job,opts){
+    const {alsoDates=[],...rest}=opts||{};
+    const ok=await editWeek(editSatRef.current,w=>upsertJob(w,day,job,rest));
+    if(!ok||!alsoDates.length) return ok;
+    const roster=masterRef.current?.roster;
+    const groups=datesByWeek(alsoDates,ds=>getSaturdayKey(new Date(ds+"T12:00:00")));
+    const sats=Object.keys(groups).filter(k=>isStoreWeek(k)&&k!==editSatRef.current).sort();
+    const failed=[];let done=0;
+    const copy={...job,id:undefined};
+    for(const sat of sats){
+      setSaveState({status:"copying",done,total:sats.length});
+      try{
+        await snapshotFile(dataPath(sat));
+        const fresh=await loadStoreWeek(sat,roster);
+        const meta=fresh._meta||{};delete fresh._meta;
+        const r=await editWeek(sat,w=>addCopies(w,copy,groups[sat]),{base:fresh,meta,quiet:true});
+        if(!r.ok) failed.push(`${satKeyToLabel(sat)}: ${r.error}`);
+      }catch(e){ failed.push(`${satKeyToLabel(sat)}: ${e.message}`); }
+      done++;
+    }
+    setSaveState({status:"copied",total:sats.length,failed,at:Date.now()});
+    return true;
   }
   // Save the global roster, show it on every loaded week, then rewrite
   // the backup log books from this week on in the background.
   async function editRoster(roster){
     const m=masterRef.current||{};
+    // Copy the current roster.json aside before changing it
+    try{ await snapshotFile(ROSTER_PATH); }catch(e){ return e.message; }
     let saved;
     try{ saved=await saveRoster(roster,{eTag:m.eTag,exists:!!m.exists}); }
     catch(e){
@@ -395,6 +424,11 @@ export default function App(){
       .then(r=>setSaveState({status:"rebuilt",total:r.total,failed:r.failed}))
       .catch(e=>setSaveState({status:"rebuilt",total:0,failed:[e.message]}));
     return true;
+  }
+  // People tab: read the site roster without creating it (read only)
+  async function loadSiteRoster(){
+    if(masterRef.current) return;
+    try{ const f=await loadRoster(); if(f.exists&&!masterRef.current) applyMaster(f); }catch{ /* crews just aren't offered */ }
   }
   function recomposeAll(roster){
     setWeeksCache(prev=>{
@@ -579,6 +613,7 @@ export default function App(){
   const totalJobs=curActive.length;
   const totalMen=curActive.reduce((s,j)=>s+(j.numMen||0),0);
   const totalTrucks=curActive.filter(j=>hasTruck(j.trucks)).length;
+  const totalDrivers=curActive.reduce((s,j)=>s+splitCrew(j.crew).drivers.length,0);
   const weekLabel=getWeekLabel(data)||satKeyToLabel(currentWeekSat);
   const pad=isMobile?16:28;
   const TABS=[
@@ -596,10 +631,11 @@ export default function App(){
   const noWeekData=Object.keys(data).length===0;
   // The calendar date of the selected weekday in the viewed week (known even when that week has no log book)
   const selectedDate=(()=>{const d=new Date(currentWeekSat+"T12:00:00");d.setDate(d.getDate()-(6-DAY_ORDER.indexOf(selectedDay)));return isoDate(d);})();
-  const stats=[{v:totalJobs,l:"Jobs"},{v:totalMen,l:"Men"},{v:totalTrucks,l:"Trucks"}];
+  const stats=[{v:totalJobs,l:"Jobs"},{v:totalMen,l:"Men"},{v:totalDrivers,l:"Drivers"},{v:totalTrucks,l:"Trucks"}];
   const storeWeek=isStoreWeek(currentWeekSat);
   const canEdit=mode==="live"&&storeWeek&&!!storeMeta[currentWeekSat]&&!!master;
   const editSat=currentWeekSat;
+  editSatRef.current=editSat;
   const editor=canEdit?{
     saveState,
     onAddJob:()=>setEditing({kind:"job",day:selectedDay,job:null}),
@@ -623,7 +659,7 @@ export default function App(){
             <h1 style={{margin:0,fontSize:34,fontWeight:700,letterSpacing:"-0.025em",lineHeight:1.12}}>Daily Jobs</h1>
           </div>
           <div style={{display:"flex",alignItems:"center",gap:isMobile?14:22}}>
-            {!(activeTab==="schedule"&&search.scope==="month")&&<div style={{display:"flex",gap:isMobile?16:22}} aria-label={`${selectedDay}: ${totalJobs} jobs, ${totalMen} men, ${totalTrucks} trucks`}>
+            {!(activeTab==="schedule"&&search.scope==="month")&&<div style={{display:"flex",gap:isMobile?16:22}} aria-label={`${selectedDay}: ${totalJobs} jobs, ${totalMen} men, ${totalDrivers} drivers, ${totalTrucks} trucks`}>
               {stats.map(s=>(
                 <div key={s.l} style={{textAlign:"right"}}>
                   <div className="tnum" style={{fontSize:isMobile?22:28,fontWeight:600,lineHeight:1,letterSpacing:"-0.02em"}}>{s.v}</div>
@@ -675,7 +711,7 @@ export default function App(){
                   selectedDay={selectedDay} setSelectedDay={setSelectedDay} onPrevWeek={()=>navigateWeek(-1)} onNextWeek={()=>navigateWeek(1)}
                   onToday={goToToday} showToday={showToday} focus={focus} onJumpDate={jumpToDate} loadingWeek={loadingWeek} flashedJobs={flashedJobs}
                   isMobile={isMobile} mode={mode} profiles={profiles} weekStatus={weekStatus} requestWeek={fetchWeek}
-                  monthCursor={monthCursor} setMonthCursor={setMonthCursor} search={search} setSearch={setSearch} onOpenDay={openDayFromMonth} editor={editor}/>}
+                  monthCursor={monthCursor} setMonthCursor={setMonthCursor} search={search} setSearch={setSearch} onOpenDay={openDayFromMonth} editor={editor} selectedDate={selectedDate}/>}
                 {activeTab==="roster"&&<>
                   <WeekStrip data={data} selectedDay={selectedDay} setSelectedDay={setSelectedDay} weekLabel={weekLabel}
                     onPrev={()=>navigateWeek(-1)} onNext={()=>navigateWeek(1)} onToday={goToToday} showToday={showToday}
@@ -691,7 +727,7 @@ export default function App(){
                     onCheck={()=>checkSeason(monthCursor.getFullYear())} onCreate={()=>createAllWeeks(monthCursor.getFullYear())}/>:null}/>}
                 {activeTab==="changes"&&<ChangesTab changeLog={changeLog} onClear={()=>setChangeLog([])} isMobile={isMobile}/>}
                 {activeTab==="people"&&<Suspense fallback={<PanelFallback/>}>
-                  <ProfilesPanel weekData={data} onStoreChange={setProfiles}/>
+                  <ProfilesPanel weekData={data} onStoreChange={setProfiles} siteRoster={master?.exists?master.roster:null} loadSiteRoster={loadSiteRoster} onSaveRoster={editRoster}/>
                 </Suspense>}
                 {activeTab==="send"&&<Suspense fallback={<PanelFallback/>}>
                   <TeamsMessagePanel weekData={data} selectedDay={selectedDay} profiles={profiles} weekLabel={getWeekLabel(data)}/>
@@ -712,9 +748,10 @@ export default function App(){
 
       {canEdit&&<>
         <JobEditorSheet open={editing?.kind==="job"} onClose={closeEditor} isMobile={isMobile} week={data} dayName={editing?.day||selectedDay} job={editing?.job||null} initialTab={editing?.tab||"job"}
-          onSave={(day,job,opts)=>editWeek(editSat,w=>upsertJob(w,day,job,opts))}
+          weeksCache={weeksCache} requestWeek={fetchWeek} canWriteDate={ds=>isStoreWeek(getSaturdayKey(new Date(ds+"T12:00:00")))}
+          onSave={saveJobWithCopies}
           onDelete={(day,id)=>editWeek(editSat,w=>deleteJob(w,day,id))}/>
-        <RosterEditorSheet open={editing?.kind==="roster"} onClose={closeEditor} isMobile={isMobile} roster={master?.roster} onSave={editRoster}/>
+        <RosterEditorSheet open={editing?.kind==="roster"} onClose={closeEditor} isMobile={isMobile} roster={master?.roster} onSave={editRoster} profiles={profiles}/>
         <OutSheet open={editing?.kind==="out"} onClose={closeEditor} isMobile={isMobile} roster={master?.roster} week={data} dayName={editing?.day||selectedDay}
           onSave={(out,also)=>editWeek(editSat,w=>setOut(w,editing.day,out,also))}/>
         <NotesSheet open={editing?.kind==="notes"} onClose={closeEditor} isMobile={isMobile} dayName={editing?.day||selectedDay} notes={data[editing?.day||selectedDay]?.notes}
@@ -734,11 +771,12 @@ function Legend(){
       {item(<FolderIcon val="y"/>,"Job folder still needed")}
       {item(<span style={{display:"flex",gap:4}}><FolderIcon val="sm"/><FolderIcon val="sm-half"/></span>,"Folder done / partly done by Stephanie")}
       {item(<Capsule color={SYS.yellow}>OT</Capsule>,"Starts before 6 AM, or at 2 PM and later")}
+      {item(<Capsule color={SYS.green}>Job costed</Capsule>,"Job is done and costed")}
       {item(<Capsule color={SYS.red}>Cancelled</Capsule>,"Struck through in the log book")}
       {item(<Capsule color={SYS.green}>New</Capsule>,"Job # wasn’t on the day before")}
       {item(<span style={{color:SYS.green,display:"flex",alignItems:"center",gap:3,fontSize:13}}><Icon name="arrowRight" size={12} weight={2.6}/>Name</span>,"Moved from a different job")}
       {item(<span style={{color:SYS.cyan,fontWeight:700,fontSize:13}}>×2</span>,"On two jobs in the same time slot")}
-      {item(<Icon name="truck" size={15} color={SYS.purple}/>,"Driving (“-T” after the name)")}
+      {item(<Icon name="truck" size={15} color={SYS.purple}/>,"Driving (“-T” after the name) — listed and counted apart from the crew")}
       {item(<Capsule color={SYS.red}>OUT</Capsule>,"Unavailable — vacation, injured or crossed out")}
       {item(<span style={{color:SYS.orange,fontWeight:600,fontSize:13}}>Unassigned</span>,"On the roster but not under any crew")}
     </div>
