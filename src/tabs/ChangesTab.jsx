@@ -8,7 +8,7 @@ const KIND = {
   removed: { label: 'Removed', color: SYS.red, icon: 'minus' },
   changed: { label: 'Changed', color: SYS.orange, icon: 'pencil' },
 };
-function dayHeading(ts) {
+export function dayHeading(ts) {
   const d = new Date(ts); const t = new Date();
   const y = new Date(); y.setDate(t.getDate() - 1);
   if (d.toDateString() === t.toDateString()) return 'Today';
@@ -16,7 +16,7 @@ function dayHeading(ts) {
   return d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 }
 // Crew edits (+ / −) render as tinted names; everything else as plain text
-function Detail({ text }) {
+export function Detail({ text }) {
   const m = /^([+−])\s(.*)$/.exec(text);
   if (m) return <span style={{ color: m[1] === '+' ? SYS.green : SYS.red }}>{m[1] === '+' ? 'Added ' : 'Removed '}{m[2]}</span>;
   return <span>{text}</span>;

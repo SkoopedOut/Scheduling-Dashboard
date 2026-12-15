@@ -90,7 +90,7 @@ const norm = s => String(s || '').trim().toLowerCase();
 
 // What each day stores: its jobs, who's out that day, and notes. The
 // roster itself is one global file (roster.json) shared by every week.
-function dayRecord(d = {}) {
+export function dayRecord(d = {}) {
   const out = Array.isArray(d.out) ? d.out
     : (d.unavailable || []).map(u => ({ name: u.name, reason: u.reason === 'crossed out' ? 'crossed out' : 'out' }));
   return {
@@ -362,6 +362,44 @@ export async function saveStoreWeek(satKey, week, { eTag = null, exists = false,
     lastModified: saved.lastModifiedDateTime || savedAt, savedBy,
   };
   return { week: composed, backup };
+}
+
+// ── Shared change history ────────────────────────────────────
+// Every save made from the website appends what changed to one file per
+// week, so everyone sees the same history and any edit can be put back:
+//   Documents/Schedule/Site Data/History/2027/2027-01-09.json
+// Entries are newest first; the file keeps the latest HISTORY_MAX.
+export const HISTORY_FOLDER = `${DATA_FOLDER}/History`;
+export const HISTORY_MAX = 500;
+export function historyPath(satKey) { return `${HISTORY_FOLDER}/${satKey.slice(0, 4)}/${satKey}.json`; }
+
+export async function loadHistory(satKey) {
+  const r = await readJson(historyPath(satKey));
+  if (!r) return { entries: [], eTag: null, exists: false };
+  return { entries: Array.isArray(r.data.entries) ? r.data.entries : [], eTag: r.meta.eTag || null, exists: true };
+}
+
+// Adds entries (stamped with who and when) and returns the full list.
+// Retries if two people save at the same moment.
+export async function appendHistory(satKey, entries) {
+  if (!entries?.length) return null;
+  const token = await writeToken();
+  const driveId = await resolveDrive(token);
+  const by = nameFromToken(token);
+  const at = new Date().toISOString();
+  const stamped = entries.map(e => ({ id: newId(), at, by, ...e }));
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const cur = await loadHistory(satKey);
+    const all = [...stamped, ...cur.entries].slice(0, HISTORY_MAX);
+    const payload = { version: STORE_VERSION, weekEnding: satKey, entries: all };
+    try {
+      await putFile(token, driveId, historyPath(satKey), JSON.stringify(payload, null, 2), 'application/json', { eTag: cur.eTag, exists: cur.exists });
+      return all;
+    } catch (e) {
+      if (!e.conflict || attempt === 3) throw e;
+    }
+  }
+  return null;
 }
 
 // ── Season (all weeks of a year) ─────────────────────────────

@@ -13,7 +13,7 @@ function PanelFallback(){
 }
 import { fetchScheduleFromSharePoint } from './sharepoint.js';
 import { isStoreWeek, STORE_START_SAT, loadStoreWeek, saveStoreWeek, cloneWeek, composeWeek, emptyRoster, rosterFromWeek,
-  loadRoster, saveRoster, createSeason, rebuildBackups, seasonSaturdays, listStoreWeeks, snapshotFile, dataPath, ROSTER_PATH } from './weekStore.js';
+  loadRoster, saveRoster, createSeason, rebuildBackups, seasonSaturdays, listStoreWeeks, snapshotFile, dataPath, ROSTER_PATH, loadHistory, appendHistory } from './weekStore.js';
 import { upsertJob, deleteJob, setOut, setNotes, addCopies, datesByWeek } from './weekEdits.js';
 import { EditBar, SeasonPanel, JobEditorSheet, RosterEditorSheet, OutSheet, NotesSheet } from './editing/WeekEditing.jsx';
 import {
@@ -32,6 +32,8 @@ import MonthTab from './tabs/MonthTab.jsx';
 import ChangesTab from './tabs/ChangesTab.jsx';
 import TVMode from './tabs/TVMode.jsx';
 import { loadChangeLog, saveChangeLog, diffJobFields } from './changeLog.js';
+import { diffWeeks, revertEntry, revertLabel } from './historyDiff.js';
+import ChangesPanel from './ChangesPanel.jsx';
 import { TipLayer, TIP_CSS, HelpDot } from './ui/Tooltip.jsx';
 import HelpSheet from './help/HelpSheet.jsx';
 import Tour, { tourSeen } from './help/Tour.jsx';
@@ -365,7 +367,38 @@ export default function App(){
   // ── Editing (site-owned weeks) ─────────────────────────────
   // `mutate` is a pure edit on a copy of the week. If someone else saved
   // first, the latest copy is loaded and the same edit is replayed once.
-  async function editWeek(satKey,mutate,{base:givenBase,meta:givenMeta,quiet=false}={}){
+  // Shared change history (Site Data/History/<year>/<week>.json), per week
+  const [history,setHistory]=useState({});
+  async function loadWeekHistory(satKey){
+    if(mode!=="live"||!isStoreWeek(satKey)) return;
+    setHistory(h=>({...h,[satKey]:{...(h[satKey]||{entries:[]}),state:"loading"}}));
+    try{ const r=await loadHistory(satKey); setHistory(h=>({...h,[satKey]:{entries:r.entries,state:"ready"}})); }
+    catch(e){ setHistory(h=>({...h,[satKey]:{...(h[satKey]||{entries:[]}),state:"error",error:e.message}})); }
+  }
+  // After a save: write what changed to the shared history. A failed history
+  // write never undoes the save; it only shows on the Changes panel.
+  function recordHistory(satKey,before,after,extra){
+    let entries;
+    try{ entries=diffWeeks(before,after); }catch(e){ console.warn("History diff failed",e); return; }
+    if(!entries.length) return;
+    if(extra) entries=entries.map(e=>({...e,...extra}));
+    appendHistory(satKey,entries)
+      .then(all=>{ if(all) setHistory(h=>({...h,[satKey]:{entries:all,state:"ready"}})); })
+      .catch(e=>setHistory(h=>({...h,[satKey]:{...(h[satKey]||{entries:[]}),state:"error",error:`Saved, but the change history couldn’t be updated: ${e.message}`}})));
+  }
+  // Undo one history entry: back up the week file first, then save the
+  // week with that one change put back. Returns true or an error message.
+  async function revertChange(satKey,entry){
+    try{ await snapshotFile(dataPath(satKey)); }catch(e){ return e.message; }
+    let base=weeksCache[satKey], meta=storeMeta[satKey];
+    if(!base||!meta){
+      try{ const fresh=await loadStoreWeek(satKey,masterRef.current?.roster); meta=fresh._meta||{}; delete fresh._meta; base=fresh; }
+      catch(e){ return e.message; }
+    }
+    const r=await editWeek(satKey,w=>revertEntry(w,entry),{base,meta,quiet:true,historyExtra:{revertOf:entry.id,revertNote:revertLabel(entry)}});
+    return r.ok?true:r.error;
+  }
+  async function editWeek(satKey,mutate,{base:givenBase,meta:givenMeta,quiet=false,historyExtra=null}={}){
     if(!quiet) setSaveState({status:"saving"});
     let base=givenBase||weeksCache[satKey]||{};
     let meta=givenMeta||storeMeta[satKey]||{};
@@ -374,6 +407,7 @@ export default function App(){
         const next=mutate(cloneWeek(base));
         const {week,backup}=await saveStoreWeek(satKey,next,{eTag:meta.eTag,exists:!!meta.exists,roster:masterRef.current?.roster});
         const m=week._meta; delete week._meta;
+        recordHistory(satKey,base,week,historyExtra);
         setStoreMeta(st=>({...st,[satKey]:m}));
         ingestWeek(satKey,week);
         setWeekStatus(st=>({...st,[satKey]:"loaded"}));
@@ -823,9 +857,9 @@ export default function App(){
           onSave={notes=>editWeek(editSat,w=>setNotes(w,editing.day,notes))}/>
       </>}
       {isMobile&&<BottomNav tabs={TABS} activeGroup={activeGroup} onPick={pickGroup}/>}
-      <Sheet open={changesOpen} onClose={()=>setChangesOpen(false)} isMobile={isMobile} title="Changes" subtitle="What changed in the log book while this page was open" width={640}>
-        <div style={{paddingBottom:8}}><ChangesTab changeLog={changeLog} onClear={()=>setChangeLog([])} isMobile={isMobile}/></div>
-      </Sheet>
+      <ChangesPanel open={changesOpen} onClose={()=>setChangesOpen(false)} isMobile={isMobile} satKey={currentWeekSat}
+        history={history} loadHistory={loadWeekHistory} onRevert={revertChange} canRevert={mode==="live"}
+        weeksCache={weeksCache} changeLog={changeLog} onClearDevice={()=>setChangeLog([])}/>
       <HelpSheet open={helpOpen} onClose={()=>setHelpOpen(false)} isMobile={isMobile} onTour={()=>setTourOpen(true)}/>
       <Tour open={tourOpen} onClose={()=>setTourOpen(false)} isMobile={isMobile}/>
       <TipLayer/>
