@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react';
 import { A, Icon, Sheet, SearchField, PMBadge, QualBadge, FolderIcon, Capsule, TintedButton, Group, SectionHeader, Separator } from '../ui/apple.jsx';
 import { SYS } from '../scheduleUtils.js';
-import { SITE } from '../siteConfig.js';
+import { SITE, overtimeText } from '../siteConfig.js';
 
 const pmNames = () => SITE.pms.map(p => p.name ? `${p.initials} = ${p.name}` : p.initials).join(', ');
 
@@ -25,7 +25,7 @@ function glossary() {
       { see: <FolderIcon val="y" />, name: 'Folder needed', what: `A job folder still has to be made (“y” in the folder column).`, k: 'job folder y' },
       { see: <span style={{ display: 'flex', gap: 4 }}><FolderIcon val="sm" /><FolderIcon val="sm-half" /></span>,
         name: `${F.initials} / ${F.initials} ½`, what: `${F.name} has made the job folder, or made part of it.`, k: 'folder done stephanie sm half' },
-      { see: <Capsule color={SYS.yellow}>OT</Capsule>, name: 'Overtime', what: `Starts before ${SITE.overtime.before}, or at ${SITE.overtime.from} or later.`, k: 'ot overtime early late' },
+      { see: <Capsule color={SYS.yellow}>OT</Capsule>, name: 'Overtime', what: `Starts before ${overtimeText().before}, or at ${overtimeText().from} or later.`, k: 'ot overtime early late' },
       { see: <Capsule color={SYS.green}>New</Capsule>, name: 'New', what: 'This job number wasn’t on the day before, so it may need a new Teams chat.', k: 'new job' },
       { see: <span style={{ color: SYS.green, display: 'flex', alignItems: 'center', gap: 3, fontSize: 13 }}><Icon name="arrowRight" size={12} weight={2.6} />Name</span>,
         name: 'Moved', what: 'This person was on a different job the day before.', k: 'moved arrow crew change' },
@@ -55,7 +55,7 @@ const SECTIONS = [
 
 const SHORTCUTS = [['/', 'Search'], ['Ctrl K', 'Search'], ['Esc', 'Clear search or close a panel'], ['Swipe', 'Next or previous day (phone)']];
 
-export default function HelpSheet({ open, onClose, isMobile, onTour }) {
+export default function HelpSheet({ open, onClose, isMobile, onTour, onSettings }) {
   const [q, setQ] = useState('');
   const groups = useMemo(glossary, []);
   const needle = q.trim().toLowerCase();
@@ -128,6 +128,19 @@ export default function HelpSheet({ open, onClose, isMobile, onTour }) {
             ))}
           </Group>
         </div>
+        {onSettings && <div style={{ marginBottom: 18 }}>
+          <SectionHeader>For whoever manages the dashboard</SectionHeader>
+          <Group>
+            <button type="button" onClick={() => { onClose(); onSettings(); }} className="ap-btn ap-press" style={{ display: 'flex', alignItems: 'center', gap: 14, width: '100%', padding: '12px 16px', background: 'none', border: 'none', color: A.label, cursor: 'pointer', textAlign: 'left', font: 'inherit' }}>
+              <span style={{ color: A.tint }}><Icon name="pencil" size={20} /></span>
+              <span style={{ flex: 1, fontSize: 14, lineHeight: 1.4 }}>
+                <span style={{ display: 'block', fontWeight: 600 }}>Company settings</span>
+                <span style={{ color: A.label2 }}>Company name, foremen, PMs, who makes job folders, overtime hours</span>
+              </span>
+              <Icon name="chevronRight" size={16} color={A.label3} />
+            </button>
+          </Group>
+        </div>}
       </>}
     </Sheet>
   );

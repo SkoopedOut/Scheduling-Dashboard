@@ -1,3 +1,4 @@
+import { SITE } from './siteConfig.js';
 // ── Entry screen ─────────────────────────────────────────────
 // What a person sees before they are signed in: what this is, what it
 // shows, and the one thing to do next. Nothing on this screen is sample
@@ -34,7 +35,7 @@ export default function SignIn({ checking, configured, busy, error, tvPending, o
               <Icon name="calendar" size={30} weight={1.8} />
             </span>
             <div>
-              <div style={{ fontSize: 13, fontWeight: 500, color: A.label2 }}>Hub Office · Scheduling Team</div>
+              <div style={{ fontSize: 13, fontWeight: 500, color: A.label2 }}>{SITE.company} · {SITE.team}</div>
               <h1 style={{ margin: 0, fontSize: 30, fontWeight: 700, letterSpacing: '-0.025em', lineHeight: 1.12 }}>Daily Jobs</h1>
             </div>
           </div>
@@ -64,7 +65,7 @@ export default function SignIn({ checking, configured, busy, error, tvPending, o
           ) : !configured ? (
             <div role="alert" className="glass-pill" style={{ padding: '14px 16px', borderRadius: 14, background: `color-mix(in srgb, ${SYS.orange} 14%, transparent)`, fontSize: 14, lineHeight: 1.45 }}>
               <b style={{ color: SYS.orange }}>This dashboard isn’t connected to Microsoft yet.</b>
-              <div style={{ color: A.label2, marginTop: 4 }}>Whoever manages it needs to set the app’s client and tenant IDs in <code>src/auth.js</code> — SETUP.md walks through it.</div>
+              <div style={{ color: A.label2, marginTop: 4 }}>Whoever manages it needs to set the app’s client and tenant IDs in <code>public/config.json</code> — SETUP.md walks through it.</div>
             </div>
           ) : (
             <>
@@ -74,7 +75,7 @@ export default function SignIn({ checking, configured, busy, error, tvPending, o
               <p style={{ margin: '12px 2px 0', fontSize: 13, lineHeight: 1.45, color: A.label2, textAlign: 'center' }}>
                 {tvPending
                   ? 'TV mode will start as soon as you’re signed in.'
-                  : 'Use your Hub Office account. A sign-in window opens — if nothing appears, allow pop-ups for this page.'}
+                  : `Use your ${SITE.company} account. A sign-in window opens — if nothing appears, allow pop-ups for this page.`}
               </p>
               {error && <div role="alert" style={{ marginTop: 12, textAlign: 'center', fontSize: 14, fontWeight: 500, color: SYS.red }}>{friendlyError(error)}</div>}
             </>

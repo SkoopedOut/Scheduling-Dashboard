@@ -11,7 +11,7 @@ import {
 } from './scheduleUtils.js';
 import { A, tint, Icon, Capsule, PMBadge, FolderIcon, Group, SectionHeader, SectionFooter, Highlight, TintedButton } from './ui/apple.jsx';
 import { HelpDot } from './ui/Tooltip.jsx';
-import { SITE } from './siteConfig.js';
+import { SITE, overtimeText } from './siteConfig.js';
 
 // ── Crew chips ───────────────────────────────────────────────
 export function CrewChips({ crew, isForeman, colorOf, multiCounts, hlPerson, togglePerson, movedCrew, q, size = 'md' }) {
@@ -176,7 +176,7 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
 
   const sections = [
     { key: 'reg', title: 'Scheduled', jobs: regularJobs },
-    { key: 'ot', title: 'Overtime', note: 'Starts before 6 AM or at 2 PM and later', jobs: otJobs },
+    { key: 'ot', title: 'Overtime', note: `Starts before ${overtimeText().before} or at ${overtimeText().from} and later`, jobs: otJobs },
     { key: 'x', title: 'Cancelled', note: 'Struck through in the log book', jobs: cancelledJobs },
   ].filter(s => s.jobs.length);
 
@@ -321,7 +321,7 @@ function JobRow({ job, first, ...p }) {
           <AccentBar color={s.accent} height={38} />
           <div>
             <div className="tnum" style={{ fontSize: 15, fontWeight: 600, color: !job.onsiteTime ? A.label3 : s.isOT ? SYS.yellow : A.label, whiteSpace: 'nowrap' }}>{job.onsiteTime || 'TBD'}</div>
-            {s.isOT && <Capsule color={SYS.yellow} size={10} title={`Overtime: starts before ${SITE.overtime.before}, or at ${SITE.overtime.from} or later`} style={{ marginTop: 4 }}>OT</Capsule>}
+            {s.isOT && <Capsule color={SYS.yellow} size={10} title={`Overtime: starts before ${overtimeText().before}, or at ${overtimeText().from} or later`} style={{ marginTop: 4 }}>OT</Capsule>}
           </div>
         </div>
       </td>
@@ -370,7 +370,7 @@ function JobCell({ job, first, ...p }) {
       <div style={{ flex: 1, minWidth: 0, padding: '12px 0', borderTop: first ? 'none' : `0.5px solid ${A.sep}` }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span className="tnum" style={{ fontSize: 15, fontWeight: 600, color: !job.onsiteTime ? A.label3 : s.isOT ? SYS.yellow : A.label2 }}>{job.onsiteTime || 'TBD'}</span>
-          {s.isOT && <Capsule color={SYS.yellow} size={10} title={`Overtime: starts before ${SITE.overtime.before}, or at ${SITE.overtime.from} or later`}>OT</Capsule>}
+          {s.isOT && <Capsule color={SYS.yellow} size={10} title={`Overtime: starts before ${overtimeText().before}, or at ${overtimeText().from} or later`}>OT</Capsule>}
           {s.isNew && <Capsule color={SYS.green} size={10}>New</Capsule>}
           {s.isCosted && <Capsule color={SYS.green} size={10}>Job costed</Capsule>}
           {s.isCancelled && <Capsule color={SYS.red} size={10}>Cancelled</Capsule>}

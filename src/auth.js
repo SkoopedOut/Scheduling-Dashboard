@@ -1,23 +1,25 @@
 import { PublicClientApplication } from '@azure/msal-browser';
 
-// ============================================================
-// UPDATE THESE 3 VALUES — see SETUP.md for instructions
-// ============================================================
-const CLIENT_ID = '033521cc-16fc-4e1d-92d6-48cd61b46c00';
-const TENANT_ID = '1318af2f-0125-4b9b-91ee-ffa4262434db';
-const REDIRECT_URI = window.location.origin + window.location.pathname;
+import { BOOT } from './siteConfig.js';
 
-const msalConfig = {
-  auth: {
-    clientId: CLIENT_ID,
-    authority: `https://login.microsoftonline.com/${TENANT_ID}`,
-    redirectUri: REDIRECT_URI,
-  },
-  cache: {
-    cacheLocation: 'localStorage',
-    storeAuthStateInCookie: false,
-  },
-};
+// The client and tenant IDs come from public/config.json (see siteConfig.js
+// and SETUP.md); main.jsx loads it before anything here runs.
+const REDIRECT_URI = window.location.origin + window.location.pathname;
+const isPlaceholder = v => !v || /^YOUR_/i.test(v) || /paste/i.test(v);
+
+function msalConfig() {
+  return {
+    auth: {
+      clientId: BOOT.clientId,
+      authority: `https://login.microsoftonline.com/${BOOT.tenantId}`,
+      redirectUri: REDIRECT_URI,
+    },
+    cache: {
+      cacheLocation: 'localStorage',
+      storeAuthStateInCookie: false,
+    },
+  };
+}
 
 const loginRequest = {
   scopes: ['Sites.Read.All', 'Files.Read.All'],
@@ -26,10 +28,8 @@ const loginRequest = {
 let msalInstance = null;
 
 export async function initAuth() {
-  if (CLIENT_ID === 'YOUR_CLIENT_ID_HERE') {
-    return null;
-  }
-  msalInstance = new PublicClientApplication(msalConfig);
+  if (!isConfigured()) return null;
+  msalInstance = new PublicClientApplication(msalConfig());
   await msalInstance.initialize();
   const response = await msalInstance.handleRedirectPromise();
   if (response) return response.accessToken;
@@ -48,7 +48,7 @@ export async function initAuth() {
 
 export async function login() {
   if (!msalInstance) await initAuth();
-  if (!msalInstance) throw new Error('Auth not configured — update CLIENT_ID and TENANT_ID in src/auth.js');
+  if (!msalInstance) throw new Error('Auth not configured — set clientId and tenantId in public/config.json');
   try {
     const response = await msalInstance.loginPopup(loginRequest);
     msalInstance.setActiveAccount(response.account);
@@ -74,7 +74,7 @@ export async function getToken() {
 }
 
 export function isConfigured() {
-  return CLIENT_ID !== 'YOUR_CLIENT_ID_HERE' && TENANT_ID !== 'YOUR_TENANT_ID_HERE';
+  return !isPlaceholder(BOOT.clientId) && !isPlaceholder(BOOT.tenantId);
 }
 
 // Acquire a token for a specific set of scopes (e.g. Teams messaging scopes
@@ -83,7 +83,7 @@ export function isConfigured() {
 // Does not alter the default sign-in scopes above.
 export async function getTokenForScopes(scopes) {
   if (!msalInstance) await initAuth();
-  if (!msalInstance) throw new Error('Auth not configured — update CLIENT_ID and TENANT_ID in src/auth.js');
+  if (!msalInstance) throw new Error('Auth not configured — set clientId and tenantId in public/config.json');
   const accounts = msalInstance.getAllAccounts();
   if (accounts.length === 0) {
     const r = await msalInstance.loginPopup({ scopes });

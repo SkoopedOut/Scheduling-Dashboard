@@ -15,6 +15,8 @@ Everything stays in the SchedulingTeam SharePoint site, **Documents** library:
 | Week data — jobs, job notes, who's out, day notes | `Schedule/Site Data/2027/2027-03-13.json` | The website, on every save |
 | Backup log book | `Schedule/Backup Log Books/2027/03 March 27/3-13-2027 Log Book.xlsx` | The website, on every save |
 | Installer profiles | `Schedule/installers.json` | People tab (unchanged) |
+| Change history — every edit saved from the site, with who and when | `Schedule/Site Data/History/2027/2027-03-13.json` | The website, after every save (latest 500 per week) |
+| Company settings — names, foremen, PMs, folder person, overtime hours | `Schedule/Site Data/settings.json` | Help → Company settings |
 
 The backup log book uses the same layout as the old hand-kept one: day tabs,
 two-row job blocks, crew in H–L, folder status in N, roster on the right with
@@ -74,7 +76,9 @@ Before a bulk change, the file about to change is copied as-is to
 - each week's JSON before *Copy across the month* adds to it,
 - `roster.json` before every roster save (Edit roster, the Crew field on a
   profile, removing someone),
-- `Schedule/installers.json` before every profile save.
+- `Schedule/installers.json` before every profile save,
+- each week's JSON before a **Revert** from the Changes panel,
+- `settings.json` before every Company settings save.
 
 If the copy can't be written, the change is not made. To undo, download
 the copy and upload it over the live file (or use version history).

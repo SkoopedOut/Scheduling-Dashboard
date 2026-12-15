@@ -20,6 +20,7 @@
 // Weeks ending in 2026 or earlier keep reading the Excel log books.
 // ============================================================
 import ExcelJS from 'exceljs';
+import { BOOT } from './siteConfig.js';
 import { getToken, getTokenForScopes } from './auth.js';
 import { getWeekFileInfo } from './sharepoint.js';
 
@@ -31,8 +32,6 @@ const WRITE_SCOPES = ['Files.ReadWrite.All'];
 export const ROSTER_PATH = `${DATA_FOLDER}/roster.json`;
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
-const SHAREPOINT_SITE_URL = 'hubofficeinc.sharepoint.com:/sites/SchedulingTeam';
-const DRIVE_NAME = 'Documents';
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export function isStoreWeek(satKey) { return !!satKey && satKey >= STORE_START_SAT; }
@@ -199,13 +198,13 @@ const noCache = { 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache' };
 async function resolveDrive(token) {
   if (_driveId) return _driveId;
   const cb = `_cb=${Date.now()}`;
-  const site = await fetch(`${GRAPH_BASE}/sites/${SHAREPOINT_SITE_URL}?${cb}`, { headers: { Authorization: `Bearer ${token}`, ...noCache } });
+  const site = await fetch(`${GRAPH_BASE}/sites/${BOOT.siteUrl}?${cb}`, { headers: { Authorization: `Bearer ${token}`, ...noCache } });
   if (!site.ok) throw new Error(`Couldn't reach the SharePoint site (${site.status}).`);
   const siteId = (await site.json()).id;
   const res = await fetch(`${GRAPH_BASE}/sites/${siteId}/drives?${cb}`, { headers: { Authorization: `Bearer ${token}`, ...noCache } });
   if (!res.ok) throw new Error(`Couldn't list document libraries (${res.status}).`);
-  const drive = ((await res.json()).value || []).find(d => d.name === DRIVE_NAME);
-  if (!drive) throw new Error(`Library "${DRIVE_NAME}" not found.`);
+  const drive = ((await res.json()).value || []).find(d => d.name === BOOT.driveName);
+  if (!drive) throw new Error(`Library "${BOOT.driveName}" not found.`);
   _driveId = drive.id;
   return _driveId;
 }
@@ -362,6 +361,25 @@ export async function saveStoreWeek(satKey, week, { eTag = null, exists = false,
     lastModified: saved.lastModifiedDateTime || savedAt, savedBy,
   };
   return { week: composed, backup };
+}
+
+// ── Company settings (Site Data/settings.json) ───────────────
+// Foremen, PMs, folder person, wording, overtime hours. See siteConfig.js.
+export const SETTINGS_PATH = `${DATA_FOLDER}/settings.json`;
+export async function loadSettingsFile() {
+  const r = await readJson(SETTINGS_PATH);
+  if (!r) return { settings: null, eTag: null, exists: false };
+  return { settings: r.data, eTag: r.meta.eTag || null, exists: true, savedBy: r.data.savedBy || '', savedAt: r.data.savedAt || null };
+}
+// Backs up the current file to Snapshots first, then saves (guarded against
+// overwriting someone else's save).
+export async function saveSettingsFile(settings, { eTag = null, exists = false } = {}) {
+  if (exists) await snapshotFile(SETTINGS_PATH);
+  const token = await writeToken();
+  const driveId = await resolveDrive(token);
+  const payload = { version: STORE_VERSION, savedAt: new Date().toISOString(), savedBy: nameFromToken(token), ...settings };
+  const saved = await putFile(token, driveId, SETTINGS_PATH, JSON.stringify(payload, null, 2), 'application/json', { eTag, exists });
+  return { settings: payload, eTag: saved.eTag || null, exists: true, savedBy: payload.savedBy, savedAt: payload.savedAt };
 }
 
 // ── Shared change history ────────────────────────────────────

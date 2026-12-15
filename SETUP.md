@@ -35,11 +35,12 @@ The dashboard has no sample or demo data. Until it is connected to Microsoft 365
    scheduling-dashboard/
    ├── .github/workflows/deploy.yml
    ├── public/
+   │   └── config.json      ← You'll edit this
    ├── src/
    │   ├── main.jsx
    │   ├── App.jsx
-   │   ├── auth.js          ← You'll edit this
-   │   ├── sharepoint.js    ← You'll edit this
+   │   ├── auth.js
+   │   ├── sharepoint.js
    │   └── SignIn.jsx
    ├── index.html
    ├── package.json         ← Edit the "homepage" field
@@ -112,16 +113,24 @@ On the app's **Overview** page, copy these two values:
 
 ### STEP 10: Update the Code
 
-Edit **`src/auth.js`** — replace the placeholder values:
-```javascript
-const CLIENT_ID = 'paste-your-client-id-here';
-const TENANT_ID = 'paste-your-tenant-id-here';
+Edit **`public/config.json`**. It is the only file a new deployment changes; the
+app reads it before sign-in, so these values can't live in SharePoint:
+```json
+{
+  "clientId": "paste-your-client-id-here",
+  "tenantId": "paste-your-tenant-id-here",
+  "siteUrl": "yourcompany.sharepoint.com:/sites/YourSiteName",
+  "driveName": "Documents"
+}
 ```
+`driveName` is the document library's name as Graph reports it (often
+"Documents" even when SharePoint shows "Shared Documents").
 
-Edit **`src/sharepoint.js`** — update your SharePoint site:
-```javascript
-const SHAREPOINT_SITE_URL = 'yourcompany.sharepoint.com:/sites/YourSiteName';
-```
+Everything else that is company-specific (company and team name, foremen and
+their colors, PM initials and names, who makes job folders, overtime hours,
+email domain) is set **inside the app** under **Help → Company settings** and
+saved for everyone to `Schedule/Site Data/settings.json`. Until that file
+exists the built-in defaults are used.
 
 To find your site URL:
 1. Go to your SharePoint site in a browser
@@ -176,7 +185,7 @@ From each day's tab in the Excel file:
 
 | Problem | Solution |
 |---------|----------|
-| Sign-in screen says "isn't connected to Microsoft yet" | Update CLIENT_ID and TENANT_ID in `src/auth.js` |
+| Sign-in screen says "isn't connected to Microsoft yet" | Set clientId and tenantId in `public/config.json` |
 | Login popup blocked | Allow popups for github.io in your browser |
 | "Sites.Read.All" permission denied | Ask your Microsoft 365 admin to grant admin consent |
 | File not found error | Check that the folder name matches `MM Month YY` format |
@@ -201,7 +210,7 @@ src/
 
 ## Updating Foreman Crews
 
-If your foreman list changes, update `FOREMAN_ORDER` in `src/sharepoint.js` (the parser uses it to identify foremen in the roster columns). In the schedule view, foremen are read from each week's roster, so no list is kept in the UI.
+Foremen are found on the roster by their bold names. Their colors (and PM colors and names) are set in the app under **Help → Company settings**.
 
 ---
 

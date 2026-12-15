@@ -13,7 +13,7 @@ function PanelFallback(){
 }
 import { fetchScheduleFromSharePoint } from './sharepoint.js';
 import { isStoreWeek, STORE_START_SAT, loadStoreWeek, saveStoreWeek, cloneWeek, composeWeek, emptyRoster, rosterFromWeek,
-  loadRoster, saveRoster, createSeason, rebuildBackups, seasonSaturdays, listStoreWeeks, snapshotFile, dataPath, ROSTER_PATH, loadHistory, appendHistory } from './weekStore.js';
+  loadRoster, saveRoster, createSeason, rebuildBackups, seasonSaturdays, listStoreWeeks, snapshotFile, dataPath, ROSTER_PATH, loadHistory, appendHistory, loadSettingsFile, saveSettingsFile } from './weekStore.js';
 import { upsertJob, deleteJob, setOut, setNotes, addCopies, datesByWeek } from './weekEdits.js';
 import { EditBar, SeasonPanel, JobEditorSheet, RosterEditorSheet, OutSheet, NotesSheet } from './editing/WeekEditing.jsx';
 import {
@@ -36,8 +36,9 @@ import { diffWeeks, revertEntry, revertLabel } from './historyDiff.js';
 import ChangesPanel from './ChangesPanel.jsx';
 import { TipLayer, TIP_CSS, HelpDot } from './ui/Tooltip.jsx';
 import HelpSheet from './help/HelpSheet.jsx';
+import SettingsSheet from './help/SettingsSheet.jsx';
 import Tour, { tourSeen } from './help/Tour.jsx';
-import { SITE } from './siteConfig.js';
+import { SITE, applySettings } from './siteConfig.js';
 import { profileFor, rosterKey } from './profiles.js';
 
 // The week that contains today. Always evaluated when needed (never cached at
@@ -191,6 +192,30 @@ export default function App(){
     return()=>{alive=false;};
   },[mode]);
   useEffect(()=>{saveChangeLog(changeLog);},[changeLog]);
+  // Company settings (Site Data/settings.json): load once signed in. Missing
+  // file = built-in values. settingsRev re-renders everything after a change.
+  const [settingsFile,setSettingsFile]=useState(null);
+  const [settingsOpen,setSettingsOpen]=useState(false);
+  const [,setSettingsRev]=useState(0);
+  useEffect(()=>{
+    if(mode!=="live") return;
+    loadSettingsFile().then(f=>{ applySettings(f.exists?f.settings:null); setSettingsFile(f); setSettingsRev(r=>r+1); })
+      .catch(e=>console.warn("Settings not loaded, using built-in values:",e));
+  },[mode]);
+  async function saveSettings(next){
+    const f=settingsFile||{};
+    try{
+      const saved=await saveSettingsFile(next,{eTag:f.eTag,exists:!!f.exists});
+      applySettings(saved.settings); setSettingsFile(saved); setSettingsRev(r=>r+1);
+      return true;
+    }catch(e){
+      if(e.conflict){
+        try{ const fresh=await loadSettingsFile(); if(fresh.exists) applySettings(fresh.settings); setSettingsFile(fresh); setSettingsRev(r=>r+1); }catch{ /* keep ours */ }
+        return "Someone else saved the settings a moment ago. Their version is loaded now: close this, check it and make your change again.";
+      }
+      return e.message;
+    }
+  }
   // Keep #tv in the URL so a kiosk machine can bookmark TV mode directly
   useEffect(()=>{
     if(tvMode){
@@ -860,7 +885,8 @@ export default function App(){
       <ChangesPanel open={changesOpen} onClose={()=>setChangesOpen(false)} isMobile={isMobile} satKey={currentWeekSat}
         history={history} loadHistory={loadWeekHistory} onRevert={revertChange} canRevert={mode==="live"}
         weeksCache={weeksCache} changeLog={changeLog} onClearDevice={()=>setChangeLog([])}/>
-      <HelpSheet open={helpOpen} onClose={()=>setHelpOpen(false)} isMobile={isMobile} onTour={()=>setTourOpen(true)}/>
+      <HelpSheet open={helpOpen} onClose={()=>setHelpOpen(false)} isMobile={isMobile} onTour={()=>setTourOpen(true)} onSettings={()=>setSettingsOpen(true)}/>
+      <SettingsSheet open={settingsOpen} onClose={()=>setSettingsOpen(false)} isMobile={isMobile} file={settingsFile} onSave={saveSettings} canEdit={mode==="live"}/>
       <Tour open={tourOpen} onClose={()=>setTourOpen(false)} isMobile={isMobile}/>
       <TipLayer/>
     </div>

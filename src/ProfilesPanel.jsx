@@ -1,3 +1,4 @@
+import { SITE } from './siteConfig.js';
 import { useState, useEffect, useMemo } from 'react';
 import {
   loadProfiles, saveProfiles, emptyStore, collectRosterNames, mergeRosterNames,
@@ -88,7 +89,7 @@ function Editor({ profile, rosterInfo, onSave, onCancel, onDelete, roster, onSav
           </SelectField>
         </Field>
         <Field label="Phone" error={errors.phone}><TextInput type="tel" value={draft.phone} placeholder="Mobile number" invalid={!!errors.phone} onChange={v => set('phone', v)} onBlur={e => set('phone', formatPhone(e.target.value))} /></Field>
-        <Field label="Teams email" error={errors.teamsEmail}><TextInput type="email" value={draft.teamsEmail} placeholder="name@hubofficeinc.com" invalid={!!errors.teamsEmail} onChange={v => set('teamsEmail', v)} /></Field>
+        <Field label="Teams email" error={errors.teamsEmail}><TextInput type="email" value={draft.teamsEmail} placeholder={`name@${SITE.emailDomain}`} invalid={!!errors.teamsEmail} onChange={v => set('teamsEmail', v)} /></Field>
         <Field label="Other spellings" hint="Separate with commas — for job-row spellings that don’t match.">
           <TextInput value={(draft.aliases || []).join(', ')} placeholder="Nicknames or other spellings" onChange={v => set('aliases', v.split(',').map(x => x.trim()).filter(Boolean))} />
         </Field>
