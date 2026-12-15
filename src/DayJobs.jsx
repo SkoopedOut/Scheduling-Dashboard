@@ -9,6 +9,8 @@ import {
   canonicalName, getNewJobIds, isNewJob, getMovedCrew, getConflictsForDay, hasTruck, jobMatchesQuery, splitCrew, headcountMismatch,
 } from './scheduleUtils.js';
 import { A, tint, Icon, Capsule, PMBadge, FolderIcon, Group, SectionHeader, SectionFooter, Highlight, TintedButton } from './ui/apple.jsx';
+import { HelpDot } from './ui/Tooltip.jsx';
+import { SITE } from './siteConfig.js';
 
 // ── Crew chips ───────────────────────────────────────────────
 export function CrewChips({ crew, isForeman, colorOf, multiCounts, hlPerson, togglePerson, movedCrew, q, size = 'md' }) {
@@ -276,11 +278,11 @@ function JobTable({ jobs, showHead, ...p }) {
           <thead><tr>
             <th style={{ ...TH, paddingLeft: 16 }}>Onsite</th>
             <th style={TH}>Job</th>
-            <th style={TH}>Trucks</th>
-            <th style={{ ...TH, textAlign: 'center' }}>Men</th>
-            <th style={TH}>Crew</th>
-            <th style={{ ...TH, textAlign: 'center' }}>PM</th>
-            <th style={{ ...TH, paddingRight: 16 }}>Folder</th>
+            <th style={TH}>Trucks<HelpDot tip="Which truck(s) go out on the job" /></th>
+            <th style={{ ...TH, textAlign: 'center' }}>Men<HelpDot tip="Number of men from the log book. Drivers are counted apart, shown in purple underneath." /></th>
+            <th style={TH}>Crew<HelpDot tip={'Foreman listed first, in their crew color.\n→ green arrow = moved from another job\n×2 = on two jobs at the same time\nTruck icon = driving'} /></th>
+            <th style={{ ...TH, textAlign: 'center' }}>PM<HelpDot tip="Project manager who called the job in" /></th>
+            <th style={{ ...TH, paddingRight: 16 }}>Folder<HelpDot tip={`Job folder status. Needed = not made yet. ${SITE.folderOwner.initials} = made by ${SITE.folderOwner.short}.`} /></th>
           </tr></thead>
         )}
         <tbody>{jobs.map((job, i) => <JobRow key={`${job.num}-${i}`} job={job} first={i === 0} {...p} />)}</tbody>
@@ -309,7 +311,7 @@ function JobRow({ job, first, ...p }) {
   const s = jobState(job, p);
   const td = { padding: '11px 10px', verticalAlign: 'top', borderTop: first ? 'none' : `0.5px solid ${A.sep}` };
   return (
-    <tr className={`ap-row${s.flashed ? ' job-flash' : ''}`} style={{
+    <tr data-tour={first ? 'job' : undefined} className={`ap-row${s.flashed ? ' job-flash' : ''}`} style={{
       background: s.onHl ? tint(SYS.cyan, 0.1) : 'transparent',
       opacity: s.isCancelled ? 0.6 : p.hlPerson && !s.onHl ? 0.32 : 1, transition: 'opacity .15s',
     }}>
@@ -318,7 +320,7 @@ function JobRow({ job, first, ...p }) {
           <AccentBar color={s.accent} height={38} />
           <div>
             <div className="tnum" style={{ fontSize: 15, fontWeight: 600, color: !job.onsiteTime ? A.label3 : s.isOT ? SYS.yellow : A.label, whiteSpace: 'nowrap' }}>{job.onsiteTime || 'TBD'}</div>
-            {s.isOT && <Capsule color={SYS.yellow} size={10} style={{ marginTop: 4 }}>OT</Capsule>}
+            {s.isOT && <Capsule color={SYS.yellow} size={10} title={`Overtime: starts before ${SITE.overtime.before}, or at ${SITE.overtime.from} or later`} style={{ marginTop: 4 }}>OT</Capsule>}
           </div>
         </div>
       </td>
@@ -327,7 +329,7 @@ function JobRow({ job, first, ...p }) {
           <Highlight text={job.customer} q={p.q} />
           {s.isNew && <Capsule color={SYS.green} size={10} title="Job # wasn’t on the day before — may need a new Teams chat" style={{ marginLeft: 7 }}>New</Capsule>}
           {s.isCosted && <Capsule color={SYS.green} size={10} title="Job costed" style={{ marginLeft: 7 }}>Job costed</Capsule>}
-          {s.isCancelled && <Capsule color={SYS.red} size={10} style={{ marginLeft: 7 }}>Cancelled</Capsule>}
+          {s.isCancelled && <Capsule color={SYS.red} size={10} title="Struck through in the log book. Left out of totals." style={{ marginLeft: 7 }}>Cancelled</Capsule>}
         </div>
         <div style={{ fontSize: 13, color: A.label2, marginTop: 2, lineHeight: 1.35 }}>{job.location ? <Highlight text={job.location} q={p.q} /> : <span style={{ color: A.label3 }}>No location</span>}</div>
         <div className="tnum" style={{ fontSize: 12, color: A.label3, marginTop: 3 }}><Highlight text={jobMeta(job)} q={p.q} /></div>
@@ -359,7 +361,7 @@ function JobRow({ job, first, ...p }) {
 function JobCell({ job, first, ...p }) {
   const s = jobState(job, p);
   return (
-    <div className={s.flashed ? 'job-flash' : ''} style={{
+    <div data-tour={first ? 'job' : undefined} className={s.flashed ? 'job-flash' : ''} style={{
       display: 'flex', gap: 12, padding: '0 16px', background: s.onHl ? tint(SYS.cyan, 0.1) : 'transparent',
       opacity: s.isCancelled ? 0.6 : p.hlPerson && !s.onHl ? 0.35 : 1, transition: 'opacity .15s',
     }}>
@@ -367,7 +369,7 @@ function JobCell({ job, first, ...p }) {
       <div style={{ flex: 1, minWidth: 0, padding: '12px 0', borderTop: first ? 'none' : `0.5px solid ${A.sep}` }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span className="tnum" style={{ fontSize: 15, fontWeight: 600, color: !job.onsiteTime ? A.label3 : s.isOT ? SYS.yellow : A.label2 }}>{job.onsiteTime || 'TBD'}</span>
-          {s.isOT && <Capsule color={SYS.yellow} size={10}>OT</Capsule>}
+          {s.isOT && <Capsule color={SYS.yellow} size={10} title={`Overtime: starts before ${SITE.overtime.before}, or at ${SITE.overtime.from} or later`}>OT</Capsule>}
           {s.isNew && <Capsule color={SYS.green} size={10}>New</Capsule>}
           {s.isCosted && <Capsule color={SYS.green} size={10}>Job costed</Capsule>}
           {s.isCancelled && <Capsule color={SYS.red} size={10}>Cancelled</Capsule>}

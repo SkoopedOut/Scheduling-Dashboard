@@ -89,14 +89,14 @@ export default function SchedulePage({
   return (
     <div>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 18, flexWrap: isMobile ? 'wrap' : 'nowrap' }}>
-        <div style={{ flex: 1, minWidth: isMobile ? '100%' : 0, maxWidth: isMobile ? 'none' : 560, display: 'flex' }}>
+        <div data-tour="search" style={{ flex: 1, minWidth: isMobile ? '100%' : 0, maxWidth: isMobile ? 'none' : 560, display: 'flex' }}>
           <SearchField inputRef={inputRef} value={search.query} onChange={v => set({ query: v, backQuery: null })} placeholder={placeholder} large={isMobile}
             onKeyDown={e => { if (e.key === 'Escape') { set({ query: '' }); e.currentTarget.blur(); } }}
             ariaLabel={scope === 'day' ? 'Search jobs from this day forward' : `Search every job in ${monthName}`} />
         </div>
         <Segmented ariaLabel="Search scope" value={scope} onChange={setScope}
-          options={[{ id: 'day', label: 'Day' }, { id: 'month', label: 'Month' }]}
-          fullWidth={isMobile} style={{ width: isMobile ? '100%' : 180, flexShrink: 0 }} />
+          options={[{ id: 'day', label: 'Day', tip: 'One day’s jobs. Search looks ahead from this day.' }, { id: 'month', label: 'Month search', tip: 'Search every job in a month, or open one person’s or PM’s month' }]}
+          fullWidth={isMobile} style={{ width: isMobile ? '100%' : 230, flexShrink: 0 }} />
         {!isMobile && <span style={{ fontSize: 12, color: A.label3, whiteSpace: 'nowrap' }}>Press / to search</span>}
       </div>
 
@@ -112,9 +112,11 @@ export default function SchedulePage({
               <Icon name="chevronLeft" size={20} weight={2.4} />Back to {monthName}
             </PlainButton>
           )}
+          <div data-tour="days">
           <WeekStrip data={data} selectedDay={selectedDay} setSelectedDay={setSelectedDay} weekLabel={weekLabel}
             onPrev={onPrevWeek} onNext={onNextWeek} onToday={onToday} showToday={showToday}
             loading={loadingWeek === currentWeekSat} isMobile={isMobile} />
+          </div>
           {search.query.trim() ? (
             // Typing searches from the viewed day forward; the past only when asked
             <ForwardSearch weeksCache={weeksCache} weekStatus={weekStatus} requestWeek={requestWeek} mode={mode}

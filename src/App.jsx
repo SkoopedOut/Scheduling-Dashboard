@@ -30,6 +30,10 @@ import MonthTab from './tabs/MonthTab.jsx';
 import ChangesTab from './tabs/ChangesTab.jsx';
 import TVMode from './tabs/TVMode.jsx';
 import { loadChangeLog, saveChangeLog, diffJobFields } from './changeLog.js';
+import { TipLayer, TIP_CSS, HelpDot } from './ui/Tooltip.jsx';
+import HelpSheet from './help/HelpSheet.jsx';
+import Tour, { tourSeen } from './help/Tour.jsx';
+import { SITE } from './siteConfig.js';
 import { profileFor, rosterKey } from './profiles.js';
 
 // The week that contains today. Always evaluated when needed (never cached at
@@ -79,14 +83,14 @@ function ConnectionBar({lastRefresh,nextRefresh,onRefresh,error,fileMeta,isRefre
 
 
 // ── Mobile tab bar (UITabBar) ────────────────────────────────
-function BottomNav({tabs,activeTab,setActiveTab}){
+function BottomNav({tabs,activeGroup,onPick}){
   return(
-    <nav aria-label="Sections" className="glass-bar" style={{position:"fixed",bottom:0,left:0,right:0,zIndex:500,display:"flex",
+    <nav aria-label="Sections" data-tour="nav" className="glass-bar" style={{position:"fixed",bottom:0,left:0,right:0,zIndex:500,display:"flex",
       borderTop:`0.5px solid ${A.sep}`,paddingBottom:"env(safe-area-inset-bottom)"}}>
       {tabs.map(t=>{
-        const active=activeTab===t.id;
+        const active=activeGroup===t.id;
         return(
-          <button key={t.id} type="button" onClick={()=>setActiveTab(t.id)} aria-current={active?"page":undefined} className="ap-btn" style={{
+          <button key={t.id} type="button" onClick={()=>onPick(t.id)} aria-current={active?"page":undefined} className="ap-btn" style={{
             flex:1,minWidth:0,display:"flex",flexDirection:"column",alignItems:"center",gap:3,padding:"7px 0 5px",background:"transparent",
             border:"none",cursor:"pointer",color:active?A.tint:"#8E8E93",position:"relative"}}>
             <Icon name={t.icon} size={24} weight={active?2.1:1.7}/>
@@ -139,7 +143,10 @@ export default function App(){
   const [isRefreshing,setIsRefreshing]=useState(false);
   const [flashedJobs,setFlashedJobs]=useState(new Set());
   const isMobile=useIsMobile();
-  const [legendOpen,setLegendOpen]=useState(false);
+  const [helpOpen,setHelpOpen]=useState(false);
+  const [tourOpen,setTourOpen]=useState(false);
+  // Calendar and Crew each hold two views; remember which one was open last
+  const [lastSub,setLastSub]=useState({calendar:"week",crew:"roster"});
   const touchRef=useRef(null);
   const [tvMode,setTvMode]=useState(()=>typeof window!=="undefined"&&window.location.hash==="#tv");
   const [changeLog,setChangeLog]=useState(loadChangeLog);
@@ -219,6 +226,14 @@ export default function App(){
       } catch(e){ console.log("Auto-login skipped:", e); setMode("signedOut"); }
     })();
   },[]);
+
+  // First visit: once the schedule has loaded, walk the person through the page
+  const hasData=Object.keys(weeksCache).length>0;
+  useEffect(()=>{
+    if(mode!=="live"||!hasData||tvMode||tourSeen()) return;
+    const t=setTimeout(()=>setTourOpen(true),900);
+    return()=>clearTimeout(t);
+  },[mode,hasData,tvMode]);
 
   // Auto-refresh
   useEffect(()=>{
@@ -592,7 +607,7 @@ export default function App(){
     else if(dx>0&&i>0) setSelectedDay(DAY_ORDER[i-1]);
   }
 
-  const themeCss=<style>{APPLE_CSS+`@keyframes jobFlash{0%,65%{background-color:${tint(SYS.green,0.22)};}100%{background-color:transparent;}} .job-flash{animation:jobFlash 4s ease-out forwards;} @keyframes spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}`}</style>;
+  const themeCss=<style>{APPLE_CSS+TIP_CSS+`@keyframes jobFlash{0%,65%{background-color:${tint(SYS.green,0.22)};}100%{background-color:transparent;}} .job-flash{animation:jobFlash 4s ease-out forwards;} @keyframes spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}`}</style>;
 
   // Not signed in (or still checking): the entry screen explains what this is and how to start
   if(mode!=="live"){
@@ -616,22 +631,33 @@ export default function App(){
   const totalDrivers=curActive.reduce((s,j)=>s+splitCrew(j.crew).drivers.length,0);
   const weekLabel=getWeekLabel(data)||satKeyToLabel(currentWeekSat);
   const pad=isMobile?16:28;
+  // Five sections (Apple and Material both cap a tab bar at five). Calendar and
+  // Crew each switch between two views with a smaller control under the title.
   const TABS=[
-    {id:"schedule",l:"Schedule",icon:"listBullet"},
-    {id:"roster",l:"Roster",icon:"person2"},
-    {id:"week",l:"Week",icon:"week"},
-    {id:"month",l:"Month",icon:"calendar"},
-    {id:"changes",l:"Changes",icon:"clock",badge:todayChangeCount},
-    {id:"people",l:"People",icon:"personCard"},
-    {id:"send",l:"Send",icon:"paperplane"},
+    {id:"schedule",l:"Schedule",icon:"listBullet",tip:"One day’s jobs, plus search"},
+    {id:"calendar",l:"Calendar",icon:"calendar",tip:"The week at a glance, and month totals",
+      sub:[{id:"week",label:"Week",hint:"Seven days side by side. Click a day to open it."},{id:"month",label:"Month",hint:"Jobs, men and overtime per day. Click a day to open it."}]},
+    {id:"crew",l:"Crew",icon:"person2",tip:"Who’s under each foreman, and contact details",
+      sub:[{id:"roster",label:"Roster",hint:"Who’s under each foreman, who’s out and who’s unassigned."},{id:"people",label:"Profiles",hint:"Real names, phones and Teams emails for each roster name."}]},
+    {id:"changes",l:"Changes",icon:"clock",badge:todayChangeCount,tip:"What changed in the log book today"},
+    {id:"send",l:"Send",icon:"paperplane",tip:"Build and send the Teams job messages"},
   ];
+  const activeGroup=(TABS.find(t=>t.id===activeTab||t.sub?.some(s=>s.id===activeTab))||TABS[0]).id;
+  const activeSub=TABS.find(t=>t.id===activeGroup)?.sub;
+  const pickGroup=id=>{const g=TABS.find(t=>t.id===id);setActiveTab(g.sub?(lastSub[id]||g.sub[0].id):id);};
+  const pickSub=id=>{setLastSub(m=>({...m,[activeGroup]:id}));setActiveTab(id);};
   const weekNavTabs=activeTab==="week"||activeTab==="people"||activeTab==="send";
   // Offer "Today" whenever the view isn't already on today's date (other week, or another day of this week)
   const showToday=currentWeekSat!==nowSat||selectedDay!==todayName;
   const noWeekData=Object.keys(data).length===0;
   // The calendar date of the selected weekday in the viewed week (known even when that week has no log book)
   const selectedDate=(()=>{const d=new Date(currentWeekSat+"T12:00:00");d.setDate(d.getDate()-(6-DAY_ORDER.indexOf(selectedDay)));return isoDate(d);})();
-  const stats=[{v:totalJobs,l:"Jobs"},{v:totalMen,l:"Men"},{v:totalDrivers,l:"Drivers"},{v:totalTrucks,l:"Trucks"}];
+  const stats=[
+    {v:totalJobs,l:"Jobs",tip:"Jobs on this day, not counting cancelled ones"},
+    {v:totalMen,l:"Men",tip:"Crew from the “# of men” column. Drivers are counted apart."},
+    {v:totalDrivers,l:"Drivers",tip:"People driving (“-T” after their name)"},
+    {v:totalTrucks,l:"Trucks",tip:"Jobs with a truck written in"},
+  ];
   const storeWeek=isStoreWeek(currentWeekSat);
   const canEdit=mode==="live"&&storeWeek&&!!storeMeta[currentWeekSat]&&!!master;
   const editSat=currentWeekSat;
@@ -655,34 +681,48 @@ export default function App(){
       <header style={{padding:`${isMobile?14:24}px ${pad}px 0`,maxWidth:1600,margin:"0 auto"}}>
         <div style={{display:"flex",alignItems:"flex-end",justifyContent:"space-between",gap:16,flexWrap:"wrap"}}>
           <div>
-            <div style={{fontSize:13,fontWeight:500,color:A.label2,marginBottom:2}}>Hub Office · Scheduling Team</div>
+            <div style={{fontSize:13,fontWeight:500,color:A.label2,marginBottom:2}}>{SITE.company} · {SITE.team}</div>
             <h1 style={{margin:0,fontSize:34,fontWeight:700,letterSpacing:"-0.025em",lineHeight:1.12}}>Daily Jobs</h1>
           </div>
           <div style={{display:"flex",alignItems:"center",gap:isMobile?14:22}}>
-            {!(activeTab==="schedule"&&search.scope==="month")&&<div style={{display:"flex",gap:isMobile?16:22}} aria-label={`${selectedDay}: ${totalJobs} jobs, ${totalMen} men, ${totalDrivers} drivers, ${totalTrucks} trucks`}>
+            {((activeTab==="schedule"&&search.scope!=="month")||activeTab==="roster")&&<div style={{display:"flex",gap:isMobile?16:22}} aria-label={`${selectedDay}: ${totalJobs} jobs, ${totalMen} men, ${totalDrivers} drivers, ${totalTrucks} trucks`}>
               {stats.map(s=>(
-                <div key={s.l} style={{textAlign:"right"}}>
+                <div key={s.l} data-tip={s.tip} style={{textAlign:"right",cursor:"help"}}>
                   <div className="tnum" style={{fontSize:isMobile?22:28,fontWeight:600,lineHeight:1,letterSpacing:"-0.02em"}}>{s.v}</div>
                   <div style={{fontSize:12,color:A.label2,marginTop:3}}>{s.l}</div>
                 </div>
               ))}
             </div>}
-            <button type="button" onClick={enterTV} title="Full-screen TV / kiosk mode (bookmark with #tv in the URL)" className="ap-btn ap-press glass-pill" style={{
-              display:"inline-flex",alignItems:"center",gap:7,height:36,padding:isMobile?"0 10px":"0 14px",borderRadius:999,border:"none",cursor:"pointer",
-              background:A.fill3,color:A.label,fontSize:14,fontWeight:500}}>
-              <Icon name="tv" size={17}/>{!isMobile&&"TV mode"}
-            </button>
+            <div style={{display:"flex",gap:8}}>
+              <button type="button" onClick={enterTV} aria-label="TV mode" title="Full screen for the office TV. Bookmark with #tv at the end of the address to open straight into it." className="ap-btn ap-press glass-pill" style={{
+                display:"inline-flex",alignItems:"center",gap:7,height:36,padding:isMobile?"0 10px":"0 14px",borderRadius:999,border:"none",cursor:"pointer",
+                background:A.fill3,color:A.label,fontSize:14,fontWeight:500}}>
+                <Icon name="tv" size={17}/>{!isMobile&&"TV mode"}
+              </button>
+              <button type="button" onClick={()=>setHelpOpen(true)} aria-label="Help and glossary" title="Help: what the badges mean, and a quick tour" data-tour="help" className="ap-btn ap-press glass-pill" style={{
+                display:"inline-flex",alignItems:"center",justifyContent:"center",gap:6,height:36,minWidth:36,padding:isMobile?0:"0 14px 0 11px",borderRadius:999,border:"none",cursor:"pointer",
+                background:A.fill3,color:A.label,fontSize:14,fontWeight:500}}>
+                <Icon name="question" size={18}/>{!isMobile&&"Help"}
+              </button>
+            </div>
           </div>
         </div>
         {!isMobile&&(
-          <div style={{marginTop:20,maxWidth:760}}>
-            <Segmented size="lg" ariaLabel="Sections" value={activeTab} onChange={setActiveTab} options={TABS.map(t=>({id:t.id,label:t.l,badge:t.badge}))}/>
+          <div data-tour="nav" style={{marginTop:20,maxWidth:600}}>
+            <Segmented size="lg" ariaLabel="Sections" value={activeGroup} onChange={pickGroup} options={TABS.map(t=>({id:t.id,label:t.l,badge:t.badge,tip:t.tip}))}/>
           </div>
         )}
       </header>
 
       {/* Content */}
       <main onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} style={{padding:`${isMobile?18:24}px ${pad}px ${isMobile?20:28}px`,maxWidth:1600,margin:"0 auto"}}>
+        {activeSub&&(
+          <div style={{display:"flex",alignItems:"center",gap:14,marginBottom:16,flexWrap:"wrap"}}>
+            <Segmented ariaLabel={TABS.find(t=>t.id===activeGroup).l} value={activeTab} onChange={pickSub} options={activeSub.map(s=>({id:s.id,label:s.label}))}
+              fullWidth={isMobile} style={{width:isMobile?"100%":220,flexShrink:0}}/>
+            <span style={{fontSize:13,color:A.label2}}>{activeSub.find(s=>s.id===activeTab)?.hint}</span>
+          </div>
+        )}
         {weekNavTabs&&(
           <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:16}}>
             <CircleButton icon="chevronLeft" onClick={()=>navigateWeek(-1)} ariaLabel="Previous week" size={30}/>
@@ -738,12 +778,11 @@ export default function App(){
 
       {/* Legend */}
       <footer style={{padding:`0 ${pad}px 24px`,maxWidth:1600,margin:"0 auto"}}>
-        <button type="button" onClick={()=>setLegendOpen(o=>!o)} aria-expanded={legendOpen} className="ap-btn ap-press" style={{
+        <button type="button" onClick={()=>setHelpOpen(true)} className="ap-btn ap-press" style={{
           display:"inline-flex",alignItems:"center",gap:6,background:"none",border:"none",padding:"4px 0",color:A.label2,fontSize:13,cursor:"pointer"}}>
-          <Icon name="chevronRight" size={13} weight={2.4} style={{transform:legendOpen?"rotate(90deg)":"none",transition:"transform .2s"}}/>
+          <Icon name="question" size={15} weight={2}/>
           What the colors and badges mean
         </button>
-        {legendOpen&&<Legend/>}
       </footer>
 
       {canEdit&&<>
@@ -757,28 +796,10 @@ export default function App(){
         <NotesSheet open={editing?.kind==="notes"} onClose={closeEditor} isMobile={isMobile} dayName={editing?.day||selectedDay} notes={data[editing?.day||selectedDay]?.notes}
           onSave={notes=>editWeek(editSat,w=>setNotes(w,editing.day,notes))}/>
       </>}
-      {isMobile&&<BottomNav tabs={TABS} activeTab={activeTab} setActiveTab={setActiveTab}/>}
-    </div>
-  );
-}
-
-function Legend(){
-  const item=(k,v)=><div style={{display:"flex",alignItems:"center",gap:8,fontSize:13,color:A.label2}}>{k}<span>{v}</span></div>;
-  return(
-    <div className="ap-fade glass" style={{marginTop:10,padding:"14px 16px",display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))",gap:"10px 24px"}}>
-      {item(<span style={{display:"flex",gap:4}}>{["D","R","G","J","JE"].map(k=><PMBadge key={k} initials={k} size="sm"/>)}</span>,"Project manager who called it in")}
-      {item(<span style={{display:"flex"}}><QualBadge code="T"/><QualBadge code="V"/><QualBadge code="A"/></span>,"Truck driver, van driver, apprentice")}
-      {item(<FolderIcon val="y"/>,"Job folder still needed")}
-      {item(<span style={{display:"flex",gap:4}}><FolderIcon val="sm"/><FolderIcon val="sm-half"/></span>,"Folder done / partly done by Stephanie")}
-      {item(<Capsule color={SYS.yellow}>OT</Capsule>,"Starts before 6 AM, or at 2 PM and later")}
-      {item(<Capsule color={SYS.green}>Job costed</Capsule>,"Job is done and costed")}
-      {item(<Capsule color={SYS.red}>Cancelled</Capsule>,"Struck through in the log book")}
-      {item(<Capsule color={SYS.green}>New</Capsule>,"Job # wasn’t on the day before")}
-      {item(<span style={{color:SYS.green,display:"flex",alignItems:"center",gap:3,fontSize:13}}><Icon name="arrowRight" size={12} weight={2.6}/>Name</span>,"Moved from a different job")}
-      {item(<span style={{color:SYS.cyan,fontWeight:700,fontSize:13}}>×2</span>,"On two jobs in the same time slot")}
-      {item(<Icon name="truck" size={15} color={SYS.purple}/>,"Driving (“-T” after the name) — listed and counted apart from the crew")}
-      {item(<Capsule color={SYS.red}>OUT</Capsule>,"Unavailable — vacation, injured or crossed out")}
-      {item(<span style={{color:SYS.orange,fontWeight:600,fontSize:13}}>Unassigned</span>,"On the roster but not under any crew")}
+      {isMobile&&<BottomNav tabs={TABS} activeGroup={activeGroup} onPick={pickGroup}/>}
+      <HelpSheet open={helpOpen} onClose={()=>setHelpOpen(false)} isMobile={isMobile} onTour={()=>setTourOpen(true)}/>
+      <Tour open={tourOpen} onClose={()=>setTourOpen(false)} isMobile={isMobile}/>
+      <TipLayer/>
     </div>
   );
 }
