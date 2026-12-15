@@ -1,3 +1,4 @@
+import { menCount } from '../scheduleUtils.js';
 // ── Editing for site-owned weeks (2027 onward) ───────────────
 // Toolbar, week setup, the job editor (with the crew picker that shows
 // who's free), the roster editor, and day notes.
@@ -295,7 +296,7 @@ function MonthDatesPicker({ anchor, skip, selected, onChange, weeksCache, reques
           if (!ds) return <div key={`b${i}`} />;
           const dd = byDate.get(ds);
           const act = (dd?.jobs || []).filter(j => !j.cancelled);
-          const men = act.reduce((t, j) => t + (Number(j.numMen) || 0), 0);
+          const men = act.reduce((t, j) => t + menCount(j), 0);
           const on = sel.has(ds);
           const isSrc = ds === skip;
           const can = pickable(ds);

@@ -69,7 +69,7 @@ function cleanJob(j) {
     location: j.location ?? null,
     onsiteTime: j.onsiteTime ?? null,
     trucks: j.trucks ?? null,
-    numMen: j.numMen ?? null,
+    numMen: j.numMen == null || j.numMen === '' ? null : /^\s*\d+\s*$/.test(String(j.numMen)) ? parseInt(j.numMen, 10) : j.numMen,
     crew: Array.isArray(j.crew) ? j.crew.filter(Boolean) : [],
     calledIn: j.calledIn ?? null,
     jobFolder: j.jobFolder ?? null,

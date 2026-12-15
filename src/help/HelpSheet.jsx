@@ -45,10 +45,10 @@ function glossary() {
 }
 
 const SECTIONS = [
-  ['listBullet', 'Schedule', 'One day’s jobs. Search looks ahead from that day; switch to Month search to find anything in a month or open one person’s month.'],
+  ['listBullet', 'Schedule', 'One day’s jobs. Search looks ahead from that day; switch to Month search to find anything in a month.'],
   ['calendar', 'Calendar', 'Week shows seven days side by side. Month shows totals per day; tap a day to open it.'],
-  ['person2', 'Crew', 'Roster is who is under each foreman. Profiles keeps real names, phones and Teams emails.'],
-  ['clock', 'Changes', 'What changed in the log book since you opened the page.'],
+  ['person2', 'Crew', 'Roster shows who is under each foreman this week, or a whole month by foreman, journeyman, apprentice or PM. Profiles keeps real names, phones and Teams emails.'],
+  ['clock', 'Changes (top right)', 'What changed in the log book while the page was open.'],
   ['paperplane', 'Send', 'Builds the Teams message for each job and can send it.'],
   ['tv', 'TV mode', 'Full screen for the office TV. Bookmark the page with #tv at the end to open straight into it.'],
 ];

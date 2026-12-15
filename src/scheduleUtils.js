@@ -60,13 +60,23 @@ export function splitCrew(crew){
   }
   return {people,drivers,labels};
 }
+// "# of men" as a number for totals. The editor keeps free text such as "?"
+// or "4-5" as typed, so never add numMen directly: "2"+"?" would join the
+// strings instead of adding them.
+export function menCount(job){
+  const v=job?.numMen;
+  if(typeof v==='number') return Number.isFinite(v)?v:0;
+  const t=String(v??'').trim();
+  return /^\d+$/.test(t)?parseInt(t,10):0;
+}
 // Headcount check: "# of men" may count the crew alone (site weeks) or the
 // crew plus drivers (hand-kept log books). Either one matches.
 export function headcountMismatch(job){
-  if(job.cancelled||job.numMen==null) return false;
+  if(job.cancelled||job.numMen==null||job.numMen==='') return false;
+  const men=menCount(job);
   const {people,drivers}=splitCrew(job.crew);
   const all=people.length+drivers.length;
-  return all>0&&job.numMen!==all&&job.numMen!==people.length;
+  return all>0&&men!==all&&men!==people.length;
 }
 export function isNonPerson(name){
   const s=String(name).trim();

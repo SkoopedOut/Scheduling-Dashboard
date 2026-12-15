@@ -13,7 +13,7 @@ function markSeen() { try { localStorage.setItem(TOUR_KEY, '1'); } catch { /* pr
 function steps(isMobile) {
   return [
     { title: `Welcome to Daily Jobs`, body: `This is the ${SITE.company} schedule, read live from the log book in SharePoint. It refreshes on its own every 2 minutes. Here’s a 30-second look around.` },
-    { target: 'nav', title: 'Sections', body: 'Schedule is one day’s jobs. Calendar has the week and month views. Crew has the roster and people’s contact details. Send builds the Teams messages.' },
+    { target: 'nav', title: 'Sections', body: 'Schedule is one day’s jobs. Calendar has the week and month views. Crew has the roster, each person’s month and contact details. Send builds the Teams messages.' },
     { target: 'days', title: 'Pick a day', body: isMobile ? 'Tap a day, or swipe left and right on the list. Today has the red circle.' : 'Click a day to see its jobs. Today has the red circle. The arrows change the week.' },
     { target: 'search', title: 'Find anything', body: `Search by person, customer, address or PO number. It looks ahead from the day you’re on.${isMobile ? '' : ' Press / to jump here.'}` },
     { target: 'job', title: 'Reading a job', body: `${isMobile ? 'Press and hold' : 'Hover over'} any badge (OT, ${SITE.folderOwner.initials}, T, the PM circle) to see what it means. The colored bar shows the PM who called it in.` },

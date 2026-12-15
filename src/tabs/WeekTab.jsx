@@ -1,3 +1,4 @@
+import { menCount } from '../scheduleUtils.js';
 // ── Week at a glance ─────────────────────────────────────────
 // Calendar week-view feel: a column per day with its headline numbers, a
 // bar for manpower relative to the busiest day, and the day's first jobs.
@@ -9,7 +10,7 @@ function dayStats(dd) {
   const act = all.filter(j => !j.cancelled);
   const byTime = [...act].sort((a, b) => (isOvertimeStart(a.onsiteTime) - isOvertimeStart(b.onsiteTime)));
   return {
-    jobs: act.length, men: act.reduce((s, j) => s + (j.numMen || 0), 0),
+    jobs: act.length, men: act.reduce((s, j) => s + menCount(j), 0),
     trucks: act.filter(j => hasTruck(j.trucks)).length, ot: act.filter(j => isOvertimeStart(j.onsiteTime)).length,
     cancelled: all.length - act.length, list: byTime,
   };

@@ -1,3 +1,4 @@
+import { menCount } from './scheduleUtils.js';
 // ── Day view: the selected day's jobs ────────────────────────
 // Apple-style replacement for the old JobsTable / MobileJobCards.
 // Same data rules as before (OT split, cancelled at the bottom, ×2 only
@@ -163,7 +164,7 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
   const hcMismatches = activeAll.filter(headcountMismatch);
   const hasIssues = !q && (multiJobs.length > 0 || unassigned.length > 0 || hcMismatches.length > 0);
 
-  const totalMen = activeAll.reduce((s, j) => s + (j.numMen || 0), 0);
+  const totalMen = activeAll.reduce((s, j) => s + menCount(j), 0);
   const totalDrivers = activeAll.reduce((s, j) => s + splitCrew(j.crew).drivers.length, 0);
   const allCosted = activeAll.filter(j => j.costed).length;
   const uniqueCrew = new Set(activeAll.flatMap(j => (j.crew || []).filter(n => !isNonPerson(n)).map(canonicalName))).size;

@@ -1,3 +1,4 @@
+import { menCount } from './scheduleUtils.js';
 import { useState, useEffect, useRef, Fragment, lazy, Suspense } from 'react';
 import { initAuth, login, isConfigured } from './auth.js';
 import { emptyStore, loadProfiles } from './profiles.js';
@@ -19,7 +20,8 @@ import {
   DAY_ORDER, PM_COLORS, SYS, foremanColor, REFRESH_MS, getTodayDayName, formatDate, getWeekLabel, getSaturdayKey,
   satKeyToLabel, isStopLabel, isNonPerson, canonicalName, isOvertimeStart, prevWeekSatKey, hasTruck, todayIso, isoDate, splitCrew,
 } from './scheduleUtils.js';
-import { A, APPLE_CSS, Icon, Segmented, Spinner, QualBadge, PMBadge, FolderIcon, Capsule, TintedButton, CircleButton, PlainButton, tint } from './ui/apple.jsx';
+import MonthSearch from './MonthSearch.jsx';
+import { A, APPLE_CSS, Icon, Segmented, Sheet, ChipBar, Spinner, QualBadge, PMBadge, FolderIcon, Capsule, TintedButton, CircleButton, PlainButton, tint } from './ui/apple.jsx';
 import SchedulePage, { WeekStrip } from './SchedulePage.jsx';
 import SignIn from './SignIn.jsx';
 import { useTheme, ThemeToggle } from './ui/theme.jsx';
@@ -137,7 +139,12 @@ export default function App(){
   const [focus,setFocus]=useState(null);
   const [lastRefresh,setLastRefresh]=useState(Date.now());
   const [nextRefresh,setNextRefresh]=useState(Date.now()+REFRESH_MS);
-  const [activeTab,setActiveTab]=useState("schedule");
+  // Deep links (#pm=D, #person=Name) open that person's month on the Roster page
+  const [initialLink]=useState(readPersonLink);
+  const [activeTab,setActiveTab]=useState(()=>initialLink?"roster":"schedule");
+  // Roster page: this week's crews, or a month of foremen / journeymen / apprentices / PMs (and one person's month)
+  const [crewMonth,setCrewMonth]=useState(()=>initialLink?{view:initialLink.view,person:initialLink.key}:{view:"week",person:null});
+  const [changesOpen,setChangesOpen]=useState(false);
   const [error,setError]=useState(null);
   const [fileMeta,setFileMeta]=useState(null);
   const [isRefreshing,setIsRefreshing]=useState(false);
@@ -170,9 +177,7 @@ export default function App(){
   // Deep links: #pm=D or #person=<roster name> open that person's month
   // (PMs can bookmark their own link).
   const [search,setSearch]=useState(()=>{
-    const base={query:"",scope:"day",view:"jobs",person:null,fromMonth:false};
-    const link=readPersonLink();
-    return link?{...base,scope:"month",view:link.view,person:link.key}:base;
+    return {query:"",scope:"day",view:"jobs",person:null,fromMonth:false};
   });
   // Installer profiles — shared by the profiles editor and the Teams composer
   // so real names show up in messages without reloading the file each time.
@@ -195,12 +200,12 @@ export default function App(){
   // Keep the address bar pointing at the open person/PM month so it can be bookmarked
   useEffect(()=>{
     if(tvMode) return;
-    const open=activeTab==="schedule"&&search.scope==="month"&&search.person;
-    const want=open?(search.person.startsWith("pm:")?`#pm=${encodeURIComponent(search.person.slice(3))}`:`#person=${encodeURIComponent(search.person)}`):"";
+    const p=activeTab==="roster"&&crewMonth.view!=="week"&&crewMonth.person;
+    const want=p?(p.startsWith("pm:")?`#pm=${encodeURIComponent(p.slice(3))}`:`#person=${encodeURIComponent(p)}`):"";
     const curHash=window.location.hash;
     if(want&&curHash!==want) window.history.replaceState(null,"",want);
     else if(!want&&/^#(pm|person)=/.test(curHash)) window.history.replaceState(null,"",window.location.pathname+window.location.search);
-  },[tvMode,activeTab,search.scope,search.person]);
+  },[tvMode,activeTab,crewMonth.view,crewMonth.person]);
   function enterTV(){
     setTvMode(true);
     document.documentElement.requestFullscreen?.().catch(()=>{});
@@ -583,8 +588,14 @@ export default function App(){
     const d=ds?new Date(ds+"T12:00:00"):new Date();
     setMonthCursor(new Date(d.getFullYear(),d.getMonth(),1));
     const key=sel.kind==="pm"?`pm:${sel.code}`:rosterKey(profileFor(profiles,sel.name)?.rosterName||sel.name);
-    setSearch(st=>({...st,query:"",scope:"month",view:sel.kind==="pm"?"pm":(sel.role||"journeyman"),person:key,fromMonth:false}));
-    setActiveTab("schedule");
+    setCrewMonth({view:sel.kind==="pm"?"pm":(sel.role||"journeyman"),person:key});
+    setActiveTab("roster");
+    window.scrollTo?.({top:0});
+  }
+  // From a month search result: open that person's month on the Roster page
+  function openPersonFromSearch(p){
+    setCrewMonth({view:p.isPM?"pm":p.role,person:p.key});
+    setActiveTab("roster");
     window.scrollTo?.({top:0});
   }
 
@@ -626,7 +637,7 @@ export default function App(){
   const cur=data[selectedDay];
   const curActive=(cur?.jobs||[]).filter(j=>!j.cancelled);
   const totalJobs=curActive.length;
-  const totalMen=curActive.reduce((s,j)=>s+(j.numMen||0),0);
+  const totalMen=curActive.reduce((s,j)=>s+menCount(j),0);
   const totalTrucks=curActive.filter(j=>hasTruck(j.trucks)).length;
   const totalDrivers=curActive.reduce((s,j)=>s+splitCrew(j.crew).drivers.length,0);
   const weekLabel=getWeekLabel(data)||satKeyToLabel(currentWeekSat);
@@ -638,14 +649,15 @@ export default function App(){
     {id:"calendar",l:"Calendar",icon:"calendar",tip:"The week at a glance, and month totals",
       sub:[{id:"week",label:"Week",hint:"Seven days side by side. Click a day to open it."},{id:"month",label:"Month",hint:"Jobs, men and overtime per day. Click a day to open it."}]},
     {id:"crew",l:"Crew",icon:"person2",tip:"Who’s under each foreman, and contact details",
-      sub:[{id:"roster",label:"Roster",hint:"Who’s under each foreman, who’s out and who’s unassigned."},{id:"people",label:"Profiles",hint:"Real names, phones and Teams emails for each roster name."}]},
-    {id:"changes",l:"Changes",icon:"clock",badge:todayChangeCount,tip:"What changed in the log book today"},
+      sub:[{id:"roster",label:"Roster",hint:"Crews this week, or anyone’s month by role."},{id:"people",label:"Profiles",hint:"Real names, phones and Teams emails for each roster name."}]},
     {id:"send",l:"Send",icon:"paperplane",tip:"Build and send the Teams job messages"},
   ];
   const activeGroup=(TABS.find(t=>t.id===activeTab||t.sub?.some(s=>s.id===activeTab))||TABS[0]).id;
   const activeSub=TABS.find(t=>t.id===activeGroup)?.sub;
   const pickGroup=id=>{const g=TABS.find(t=>t.id===id);setActiveTab(g.sub?(lastSub[id]||g.sub[0].id):id);};
   const pickSub=id=>{setLastSub(m=>({...m,[activeGroup]:id}));setActiveTab(id);};
+  const CREW_VIEWS=[{id:"week",label:"This week",tip:"Who’s under each foreman this week"},{id:"foreman",label:"Foremen",tip:"Each foreman’s month"},{id:"journeyman",label:"Journeymen",tip:"Each journeyman’s month"},{id:"apprentice",label:"Apprentices",tip:"Each apprentice’s month"},{id:"pm",label:"PMs",tip:"Each project manager’s month of jobs"}];
+  const roleMonth=activeTab==="roster"&&crewMonth.view!=="week";
   const weekNavTabs=activeTab==="week"||activeTab==="people"||activeTab==="send";
   // Offer "Today" whenever the view isn't already on today's date (other week, or another day of this week)
   const showToday=currentWeekSat!==nowSat||selectedDay!==todayName;
@@ -685,7 +697,7 @@ export default function App(){
             <h1 style={{margin:0,fontSize:34,fontWeight:700,letterSpacing:"-0.025em",lineHeight:1.12}}>Daily Jobs</h1>
           </div>
           <div style={{display:"flex",alignItems:"center",gap:isMobile?14:22}}>
-            {((activeTab==="schedule"&&search.scope!=="month")||activeTab==="roster")&&<div style={{display:"flex",gap:isMobile?16:22}} aria-label={`${selectedDay}: ${totalJobs} jobs, ${totalMen} men, ${totalDrivers} drivers, ${totalTrucks} trucks`}>
+            {((activeTab==="schedule"&&search.scope!=="month")||(activeTab==="roster"&&crewMonth.view==="week"))&&<div style={{display:"flex",gap:isMobile?16:22}} aria-label={`${selectedDay}: ${totalJobs} jobs, ${totalMen} men, ${totalDrivers} drivers, ${totalTrucks} trucks`}>
               {stats.map(s=>(
                 <div key={s.l} data-tip={s.tip} style={{textAlign:"right",cursor:"help"}}>
                   <div className="tnum" style={{fontSize:isMobile?22:28,fontWeight:600,lineHeight:1,letterSpacing:"-0.02em"}}>{s.v}</div>
@@ -694,6 +706,12 @@ export default function App(){
               ))}
             </div>}
             <div style={{display:"flex",gap:8}}>
+              <button type="button" onClick={()=>setChangesOpen(true)} aria-label={`Changes${todayChangeCount?`, ${todayChangeCount} today`:""}`} title="What changed in the log book" className="ap-btn ap-press glass-pill" style={{
+                position:"relative",display:"inline-flex",alignItems:"center",justifyContent:"center",gap:6,height:36,minWidth:36,padding:isMobile?0:"0 14px 0 11px",borderRadius:999,border:"none",cursor:"pointer",
+                background:A.fill3,color:A.label,fontSize:14,fontWeight:500}}>
+                <Icon name="clock" size={18}/>{!isMobile&&"Changes"}
+                {todayChangeCount>0&&<span className="tnum" style={{position:isMobile?"absolute":"static",top:-4,right:-4,minWidth:17,height:17,borderRadius:999,background:SYS.red,color:"#fff",fontSize:11,fontWeight:600,display:"inline-flex",alignItems:"center",justifyContent:"center",padding:"0 5px"}}>{todayChangeCount}</span>}
+              </button>
               <button type="button" onClick={enterTV} aria-label="TV mode" title="Full screen for the office TV. Bookmark with #tv at the end of the address to open straight into it." className="ap-btn ap-press glass-pill" style={{
                 display:"inline-flex",alignItems:"center",gap:7,height:36,padding:isMobile?"0 10px":"0 14px",borderRadius:999,border:"none",cursor:"pointer",
                 background:A.fill3,color:A.label,fontSize:14,fontWeight:500}}>
@@ -732,12 +750,12 @@ export default function App(){
             {loadingWeek===currentWeekSat&&<Spinner size={14}/>}
           </div>
         )}
-        {(loadingWeek===currentWeekSat||isRefreshing)&&!weeksCache[currentWeekSat]&&activeTab!=="month"&&!(activeTab==="schedule"&&search.scope==="month")
+        {(loadingWeek===currentWeekSat||isRefreshing)&&!weeksCache[currentWeekSat]&&activeTab!=="month"&&!(activeTab==="schedule"&&search.scope==="month")&&!roleMonth
           ? <div style={{padding:"80px 20px",textAlign:"center",color:A.label2}}>
               <div style={{display:"flex",justifyContent:"center",marginBottom:14}}><Spinner size={28}/></div>
               <div style={{fontSize:15}}>Loading {satKeyToLabel(currentWeekSat)}…</div>
             </div>
-          : noWeekData&&!["month","changes","people"].includes(activeTab)&&!(activeTab==="schedule"&&search.scope==="month")
+          : noWeekData&&!["month","people"].includes(activeTab)&&!(activeTab==="schedule"&&search.scope==="month")&&!roleMonth
             ? <div style={{padding:"72px 20px",textAlign:"center"}}>
                 <div style={{fontSize:17,fontWeight:600}}>No log book for this week</div>
                 <div style={{fontSize:14,color:A.label2,marginTop:6,maxWidth:440,marginInline:"auto",lineHeight:1.45}}>Nothing was found in SharePoint for {satKeyToLabel(currentWeekSat)}.{activeTab==="schedule"&&<> You’re looking at <b style={{color:A.label}}>{longDate(selectedDate)}</b>.</>}</div>
@@ -751,8 +769,17 @@ export default function App(){
                   selectedDay={selectedDay} setSelectedDay={setSelectedDay} onPrevWeek={()=>navigateWeek(-1)} onNextWeek={()=>navigateWeek(1)}
                   onToday={goToToday} showToday={showToday} focus={focus} onJumpDate={jumpToDate} loadingWeek={loadingWeek} flashedJobs={flashedJobs}
                   isMobile={isMobile} mode={mode} profiles={profiles} weekStatus={weekStatus} requestWeek={fetchWeek}
-                  monthCursor={monthCursor} setMonthCursor={setMonthCursor} search={search} setSearch={setSearch} onOpenDay={openDayFromMonth} editor={editor} selectedDate={selectedDate}/>}
-                {activeTab==="roster"&&<>
+                  monthCursor={monthCursor} setMonthCursor={setMonthCursor} search={search} setSearch={setSearch} onOpenDay={openDayFromMonth} onOpenPerson={openPersonFromSearch} editor={editor} selectedDate={selectedDate}/>}
+                {activeTab==="roster"&&<div style={{marginBottom:18}}>
+                  {isMobile
+                    ? <ChipBar options={CREW_VIEWS} value={crewMonth.view} onChange={v=>setCrewMonth({view:v,person:null})} ariaLabel="Show"/>
+                    : <Segmented options={CREW_VIEWS} value={crewMonth.view} onChange={v=>setCrewMonth({view:v,person:null})} ariaLabel="Show" style={{maxWidth:640}}/>}
+                </div>}
+                {roleMonth&&<MonthSearch weeksCache={weeksCache} weekStatus={weekStatus} requestWeek={fetchWeek} mode={mode} profiles={profiles}
+                  monthCursor={monthCursor} setMonthCursor={setMonthCursor} query="" focus={focus} onJumpDate={jumpToDate} onToday={goToToday}
+                  view={crewMonth.view} setView={v=>setCrewMonth(c=>({...c,view:v}))} personKey={crewMonth.person} setPersonKey={k=>setCrewMonth(c=>({...c,person:k}))}
+                  showRoleSwitch={false} onOpenDay={pickCalendarDay} isMobile={isMobile}/>}
+                {activeTab==="roster"&&!roleMonth&&<>
                   <WeekStrip data={data} selectedDay={selectedDay} setSelectedDay={setSelectedDay} weekLabel={weekLabel}
                     onPrev={()=>navigateWeek(-1)} onNext={()=>navigateWeek(1)} onToday={goToToday} showToday={showToday}
                     loading={loadingWeek===currentWeekSat} isMobile={isMobile}/>
@@ -765,7 +792,6 @@ export default function App(){
                 {activeTab==="month"&&<MonthTab weeksCache={weeksCache} weekStatus={weekStatus} monthCursor={monthCursor} setMonthCursor={setMonthCursor} onPickDay={pickCalendarDay} mode={mode} requestWeek={fetchWeek} isMobile={isMobile} onSearchMonth={searchMonth} focus={focus} onJumpDate={jumpToDate} onToday={goToToday}
                   seasonPanel={mode==="live"&&monthCursor.getFullYear()>=+STORE_START_SAT.slice(0,4)?<SeasonPanel year={monthCursor.getFullYear()} status={seasonStatus[monthCursor.getFullYear()]}
                     onCheck={()=>checkSeason(monthCursor.getFullYear())} onCreate={()=>createAllWeeks(monthCursor.getFullYear())}/>:null}/>}
-                {activeTab==="changes"&&<ChangesTab changeLog={changeLog} onClear={()=>setChangeLog([])} isMobile={isMobile}/>}
                 {activeTab==="people"&&<Suspense fallback={<PanelFallback/>}>
                   <ProfilesPanel weekData={data} onStoreChange={setProfiles} siteRoster={master?.exists?master.roster:null} loadSiteRoster={loadSiteRoster} onSaveRoster={editRoster}/>
                 </Suspense>}
@@ -797,6 +823,9 @@ export default function App(){
           onSave={notes=>editWeek(editSat,w=>setNotes(w,editing.day,notes))}/>
       </>}
       {isMobile&&<BottomNav tabs={TABS} activeGroup={activeGroup} onPick={pickGroup}/>}
+      <Sheet open={changesOpen} onClose={()=>setChangesOpen(false)} isMobile={isMobile} title="Changes" subtitle="What changed in the log book while this page was open" width={640}>
+        <div style={{paddingBottom:8}}><ChangesTab changeLog={changeLog} onClear={()=>setChangeLog([])} isMobile={isMobile}/></div>
+      </Sheet>
       <HelpSheet open={helpOpen} onClose={()=>setHelpOpen(false)} isMobile={isMobile} onTour={()=>setTourOpen(true)}/>
       <Tour open={tourOpen} onClose={()=>setTourOpen(false)} isMobile={isMobile}/>
       <TipLayer/>

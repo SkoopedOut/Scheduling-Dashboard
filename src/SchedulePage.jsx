@@ -54,7 +54,7 @@ export function WeekStrip({ data, selectedDay, setSelectedDay, weekLabel, onPrev
 export default function SchedulePage({
   data, weeksCache, currentWeekSat, weekLabel, selectedDay, setSelectedDay, onPrevWeek, onNextWeek, onToday, showToday, focus, onJumpDate,
   loadingWeek, flashedJobs, isMobile, mode, profiles, weekStatus, requestWeek, monthCursor, setMonthCursor,
-  search, setSearch, onOpenDay, editor, selectedDate,
+  search, setSearch, onOpenDay, editor, selectedDate, onOpenPerson,
 }) {
   const inputRef = useRef(null);
   const cur = data?.[selectedDay];
@@ -138,7 +138,7 @@ export default function SchedulePage({
       ) : (
         <MonthSearch weeksCache={weeksCache} weekStatus={weekStatus} requestWeek={requestWeek} mode={mode} profiles={profiles}
           monthCursor={monthCursor} setMonthCursor={setMonthCursor} query={search.query} focus={focus} onJumpDate={onJumpDate} onToday={onToday}
-          view={search.view} setView={v => set({ view: v })} personKey={search.person} setPersonKey={k => set({ person: k })}
+          view="jobs" setView={() => {}} personKey={null} setPersonKey={() => {}} showRoleSwitch={false} onOpenPerson={onOpenPerson}
           onOpenDay={onOpenDay} isMobile={isMobile} />
       )}
     </div>
