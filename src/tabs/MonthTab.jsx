@@ -1,3 +1,4 @@
+import { menCount } from '../scheduleUtils.js';
 // ── Month calendar ───────────────────────────────────────────
 // Apple Calendar month grid: hairline cells, today in a red circle, and a
 // compact summary of jobs / men / overtime in each day.
@@ -16,7 +17,7 @@ export default function MonthTab({ weeksCache, weekStatus, monthCursor, setMonth
   for (const wd of Object.values(weeksCache)) for (const day of DAY_ORDER) {
     const dd = wd?.[day]; if (!dd?.date) continue;
     const act = (dd.jobs || []).filter(j => !j.cancelled);
-    idx[dd.date] = { day, date: dd.date, jobs: act.length, men: act.reduce((s, j) => s + (j.numMen || 0), 0),
+    idx[dd.date] = { day, date: dd.date, jobs: act.length, men: act.reduce((s, j) => s + menCount(j), 0),
       ot: act.filter(j => isOvertimeStart(j.onsiteTime)).length, cancelled: (dd.jobs || []).length - act.length };
   }
   const needed = [...new Set(Array.from({ length: dim }, (_, i) => getSaturdayKey(new Date(y, m, i + 1))))];

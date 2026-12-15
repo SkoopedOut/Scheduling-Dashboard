@@ -20,6 +20,7 @@
 // Weeks ending in 2026 or earlier keep reading the Excel log books.
 // ============================================================
 import ExcelJS from 'exceljs';
+import { BOOT } from './siteConfig.js';
 import { getToken, getTokenForScopes } from './auth.js';
 import { getWeekFileInfo } from './sharepoint.js';
 
@@ -31,8 +32,6 @@ const WRITE_SCOPES = ['Files.ReadWrite.All'];
 export const ROSTER_PATH = `${DATA_FOLDER}/roster.json`;
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
-const SHAREPOINT_SITE_URL = 'hubofficeinc.sharepoint.com:/sites/SchedulingTeam';
-const DRIVE_NAME = 'Documents';
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export function isStoreWeek(satKey) { return !!satKey && satKey >= STORE_START_SAT; }
@@ -69,7 +68,7 @@ function cleanJob(j) {
     location: j.location ?? null,
     onsiteTime: j.onsiteTime ?? null,
     trucks: j.trucks ?? null,
-    numMen: j.numMen ?? null,
+    numMen: j.numMen == null || j.numMen === '' ? null : /^\s*\d+\s*$/.test(String(j.numMen)) ? parseInt(j.numMen, 10) : j.numMen,
     crew: Array.isArray(j.crew) ? j.crew.filter(Boolean) : [],
     calledIn: j.calledIn ?? null,
     jobFolder: j.jobFolder ?? null,
@@ -90,7 +89,7 @@ const norm = s => String(s || '').trim().toLowerCase();
 
 // What each day stores: its jobs, who's out that day, and notes. The
 // roster itself is one global file (roster.json) shared by every week.
-function dayRecord(d = {}) {
+export function dayRecord(d = {}) {
   const out = Array.isArray(d.out) ? d.out
     : (d.unavailable || []).map(u => ({ name: u.name, reason: u.reason === 'crossed out' ? 'crossed out' : 'out' }));
   return {
@@ -199,13 +198,13 @@ const noCache = { 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache' };
 async function resolveDrive(token) {
   if (_driveId) return _driveId;
   const cb = `_cb=${Date.now()}`;
-  const site = await fetch(`${GRAPH_BASE}/sites/${SHAREPOINT_SITE_URL}?${cb}`, { headers: { Authorization: `Bearer ${token}`, ...noCache } });
+  const site = await fetch(`${GRAPH_BASE}/sites/${BOOT.siteUrl}?${cb}`, { headers: { Authorization: `Bearer ${token}`, ...noCache } });
   if (!site.ok) throw new Error(`Couldn't reach the SharePoint site (${site.status}).`);
   const siteId = (await site.json()).id;
   const res = await fetch(`${GRAPH_BASE}/sites/${siteId}/drives?${cb}`, { headers: { Authorization: `Bearer ${token}`, ...noCache } });
   if (!res.ok) throw new Error(`Couldn't list document libraries (${res.status}).`);
-  const drive = ((await res.json()).value || []).find(d => d.name === DRIVE_NAME);
-  if (!drive) throw new Error(`Library "${DRIVE_NAME}" not found.`);
+  const drive = ((await res.json()).value || []).find(d => d.name === BOOT.driveName);
+  if (!drive) throw new Error(`Library "${BOOT.driveName}" not found.`);
   _driveId = drive.id;
   return _driveId;
 }
@@ -362,6 +361,63 @@ export async function saveStoreWeek(satKey, week, { eTag = null, exists = false,
     lastModified: saved.lastModifiedDateTime || savedAt, savedBy,
   };
   return { week: composed, backup };
+}
+
+// ── Company settings (Site Data/settings.json) ───────────────
+// Foremen, PMs, folder person, wording, overtime hours. See siteConfig.js.
+export const SETTINGS_PATH = `${DATA_FOLDER}/settings.json`;
+export async function loadSettingsFile() {
+  const r = await readJson(SETTINGS_PATH);
+  if (!r) return { settings: null, eTag: null, exists: false };
+  return { settings: r.data, eTag: r.meta.eTag || null, exists: true, savedBy: r.data.savedBy || '', savedAt: r.data.savedAt || null };
+}
+// Backs up the current file to Snapshots first, then saves (guarded against
+// overwriting someone else's save).
+export async function saveSettingsFile(settings, { eTag = null, exists = false } = {}) {
+  if (exists) await snapshotFile(SETTINGS_PATH);
+  const token = await writeToken();
+  const driveId = await resolveDrive(token);
+  const payload = { version: STORE_VERSION, savedAt: new Date().toISOString(), savedBy: nameFromToken(token), ...settings };
+  const saved = await putFile(token, driveId, SETTINGS_PATH, JSON.stringify(payload, null, 2), 'application/json', { eTag, exists });
+  return { settings: payload, eTag: saved.eTag || null, exists: true, savedBy: payload.savedBy, savedAt: payload.savedAt };
+}
+
+// ── Shared change history ────────────────────────────────────
+// Every save made from the website appends what changed to one file per
+// week, so everyone sees the same history and any edit can be put back:
+//   Documents/Schedule/Site Data/History/2027/2027-01-09.json
+// Entries are newest first; the file keeps the latest HISTORY_MAX.
+export const HISTORY_FOLDER = `${DATA_FOLDER}/History`;
+export const HISTORY_MAX = 500;
+export function historyPath(satKey) { return `${HISTORY_FOLDER}/${satKey.slice(0, 4)}/${satKey}.json`; }
+
+export async function loadHistory(satKey) {
+  const r = await readJson(historyPath(satKey));
+  if (!r) return { entries: [], eTag: null, exists: false };
+  return { entries: Array.isArray(r.data.entries) ? r.data.entries : [], eTag: r.meta.eTag || null, exists: true };
+}
+
+// Adds entries (stamped with who and when) and returns the full list.
+// Retries if two people save at the same moment.
+export async function appendHistory(satKey, entries) {
+  if (!entries?.length) return null;
+  const token = await writeToken();
+  const driveId = await resolveDrive(token);
+  const by = nameFromToken(token);
+  const at = new Date().toISOString();
+  const stamped = entries.map(e => ({ id: newId(), at, by, ...e }));
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const cur = await loadHistory(satKey);
+    const all = [...stamped, ...cur.entries].slice(0, HISTORY_MAX);
+    const payload = { version: STORE_VERSION, weekEnding: satKey, entries: all };
+    try {
+      await putFile(token, driveId, historyPath(satKey), JSON.stringify(payload, null, 2), 'application/json', { eTag: cur.eTag, exists: cur.exists });
+      return all;
+    } catch (e) {
+      if (!e.conflict || attempt === 3) throw e;
+    }
+  }
+  return null;
 }
 
 // ── Season (all weeks of a year) ─────────────────────────────

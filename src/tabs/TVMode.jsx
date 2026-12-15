@@ -1,3 +1,4 @@
+import { menCount } from '../scheduleUtils.js';
 // ── TV / Kiosk mode ──────────────────────────────────────────
 // Same behavior as before (25 s rotation between Today and Week, density
 // tiers, hold → glide → hold auto-scroll, tap to pause); Apple styling.
@@ -27,7 +28,7 @@ export default function TVMode({ data, onExit, fileMeta, error, isRefreshing }) 
   const ot = active.filter(j => isOvertimeStart(j.onsiteTime));
   const cancelled = jobs.filter(j => j.cancelled);
   const ordered = [...regular, ...ot, ...cancelled];
-  const totalMen = active.reduce((s, j) => s + (j.numMen || 0), 0);
+  const totalMen = active.reduce((s, j) => s + menCount(j), 0);
   const foremen = Object.keys(d?.crews || {});
   const n = ordered.length;
   const rowFont = n > 12 ? '1.9vh' : n > 8 ? '2.2vh' : '2.7vh';
@@ -135,7 +136,7 @@ export default function TVMode({ data, onExit, fileMeta, error, isRefreshing }) 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: '1vw', alignContent: 'start' }}>
             {DAY_ORDER.map(dn => {
               const dd = data[dn]; const act = (dd?.jobs || []).filter(j => !j.cancelled);
-              const tm = act.reduce((s, j) => s + (j.numMen || 0), 0);
+              const tm = act.reduce((s, j) => s + menCount(j), 0);
               const oc = act.filter(j => isOvertimeStart(j.onsiteTime)).length;
               const cc = (dd?.jobs || []).length - act.length;
               const isToday = dn === today;

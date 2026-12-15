@@ -1,0 +1,7 @@
+{
+  "_readme": "Sign-in and SharePoint location for this deployment. The app needs these before anyone signs in, so they can't live in SharePoint. Everything else (foremen, PMs, wording, overtime hours) is in Schedule/Site Data/settings.json, edited in the app under Help > Company settings.",
+  "clientId": "033521cc-16fc-4e1d-92d6-48cd61b46c00",
+  "tenantId": "1318af2f-0125-4b9b-91ee-ffa4262434db",
+  "siteUrl": "hubofficeinc.sharepoint.com:/sites/SchedulingTeam",
+  "driveName": "Documents"
+}

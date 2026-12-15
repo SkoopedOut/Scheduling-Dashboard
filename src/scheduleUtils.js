@@ -2,6 +2,7 @@
 // app shell, the Schedule page, month search and TV mode. Extracted from
 // App.jsx so the new Schedule modules can share them without circular imports.
 import { getWeekFileInfo } from './sharepoint.js';
+import { SITE, onSettingsChange } from './siteConfig.js';
 
 export const DAY_ORDER = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 // Apple system colors. Each value is a CSS variable defined in ui/apple.jsx
@@ -13,11 +14,18 @@ export const SYS = {
   purple:"var(--sys-purple)", red:"var(--sys-red)", teal:"var(--sys-teal)", cyan:"var(--sys-cyan)", yellow:"var(--sys-yellow)",
   mint:"var(--sys-mint)", brown:"var(--sys-brown)", gray:"var(--sys-gray)",
 };
-export const FOREMAN_COLORS = {
-  Jeremy:SYS.blue, Phil:SYS.orange, Matt:SYS.green, Kritter:SYS.pink,
-  Eddie:SYS.purple, Craig:SYS.cyan, Ayotte:SYS.brown, Brian:SYS.mint,
-};
-export const PM_COLORS = {D:SYS.blue,R:SYS.orange,G:SYS.green,J:SYS.purple,JE:SYS.pink};
+// Foreman and PM colors come from the company settings (siteConfig.js) and
+// are rebuilt in place whenever settings.json loads or is saved.
+export const FOREMAN_COLORS = {};
+export const PM_COLORS = {};
+function syncColors(){
+  for(const k of Object.keys(FOREMAN_COLORS)) delete FOREMAN_COLORS[k];
+  for(const k of Object.keys(PM_COLORS)) delete PM_COLORS[k];
+  SITE.foremen.forEach(f=>{ FOREMAN_COLORS[f.name]=SYS[f.color]||SYS.gray; });
+  SITE.pms.forEach(p=>{ PM_COLORS[p.initials]=SYS[p.color]||SYS.gray; });
+}
+syncColors();
+onSettingsChange(syncColors);
 // Fallback palette so foremen who are renamed/added still get a stable color
 export const FOREMAN_PALETTE = [SYS.blue,SYS.orange,SYS.green,SYS.pink,SYS.purple,SYS.cyan,SYS.brown,SYS.mint,SYS.indigo,SYS.teal,SYS.red,SYS.yellow];
 export function foremanColor(name, idx){ return FOREMAN_COLORS[name] || FOREMAN_PALETTE[(idx>=0?idx:0)%FOREMAN_PALETTE.length]; }
@@ -60,13 +68,23 @@ export function splitCrew(crew){
   }
   return {people,drivers,labels};
 }
+// "# of men" as a number for totals. The editor keeps free text such as "?"
+// or "4-5" as typed, so never add numMen directly: "2"+"?" would join the
+// strings instead of adding them.
+export function menCount(job){
+  const v=job?.numMen;
+  if(typeof v==='number') return Number.isFinite(v)?v:0;
+  const t=String(v??'').trim();
+  return /^\d+$/.test(t)?parseInt(t,10):0;
+}
 // Headcount check: "# of men" may count the crew alone (site weeks) or the
 // crew plus drivers (hand-kept log books). Either one matches.
 export function headcountMismatch(job){
-  if(job.cancelled||job.numMen==null) return false;
+  if(job.cancelled||job.numMen==null||job.numMen==='') return false;
+  const men=menCount(job);
   const {people,drivers}=splitCrew(job.crew);
   const all=people.length+drivers.length;
-  return all>0&&job.numMen!==all&&job.numMen!==people.length;
+  return all>0&&men!==all&&men!==people.length;
 }
 export function isNonPerson(name){
   const s=String(name).trim();
@@ -96,7 +114,7 @@ export function parseTimeToMinutes(t){
 // OT = starts before 6:00 AM, or at/after 2:00 PM
 export function isOvertimeStart(t){
   const m=parseTimeToMinutes(t);
-  return m!=null&&(m<360||m>=840);
+  return m!=null&&(m<SITE.overtime.beforeHour*60||m>=SITE.overtime.fromHour*60);
 }
 
 // ── New jobs & crew moves (with cross-week Monday logic) ─────

@@ -1,3 +1,4 @@
+import { menCount } from './scheduleUtils.js';
 // ── Month scope for the Schedule page ────────────────────────
 // Search every job in a month (customers, locations, PO/job #, PMs, crew
 // names), and browse the month by role: foremen, journeymen, apprentices
@@ -98,7 +99,7 @@ export function buildMonth(weeksCache, y, m, profiles) {
     for (const job of dd.jobs || []) {
       const ot = isOvertimeStart(job.onsiteTime);
       if (job.cancelled) totals.cancelled++;
-      else { totals.jobs++; totals.men += job.numMen || 0; if (ot) totals.ot++; }
+      else { totals.jobs++; totals.men += menCount(job); if (ot) totals.ot++; }
       const jobForemen = [];
       const seen = new Set();
       for (const raw of job.crew || []) {
@@ -116,7 +117,7 @@ export function buildMonth(weeksCache, y, m, profiles) {
       if (pmCode) {
         const pm = getPM(pmCode);
         pm.entries.push({ date: d.date, day: d.day, job, cancelled: !!job.cancelled });
-        if (!job.cancelled) { pm.dates.add(d.date); pm.men += job.numMen || 0; if (ot) pm.ot++; }
+        if (!job.cancelled) { pm.dates.add(d.date); pm.men += menCount(job); if (ot) pm.ot++; }
       }
     }
   }
@@ -191,6 +192,7 @@ function MiniMonth({ y, m, marks, onPick, loadedDates, compact, selected }) {
 export default function MonthSearch({
   weeksCache, weekStatus, requestWeek, mode, profiles, monthCursor, setMonthCursor,
   query, view, setView, personKey, setPersonKey, onOpenDay, isMobile, focus, onJumpDate, onToday,
+  showRoleSwitch = true, onOpenPerson,
 }) {
   const y = monthCursor.getFullYear(), m = monthCursor.getMonth();
   const dim = new Date(y, m + 1, 0).getDate();
@@ -224,7 +226,7 @@ export default function MonthSearch({
     const day = model.days.find(d => d.date === focusDate);
     const act = (day?.data.jobs || []).filter(j => !j.cancelled);
     return { loaded: !!day, loading: !day && weekStatus?.[getSaturdayKey(new Date(focusDate + 'T12:00:00'))] === 'loading',
-      jobs: act.length, men: act.reduce((t, j) => t + (j.numMen || 0), 0) };
+      jobs: act.length, men: act.reduce((t, j) => t + menCount(j), 0) };
   }, [focusDate, model, weekStatus]);
 
   const person = personKey
@@ -276,7 +278,7 @@ export default function MonthSearch({
       focus={focus} onSelectDate={onJumpDate} />;
   } else if (view === 'jobs') {
     body = <JobsResults model={model} y={y} m={m} q={q} wide={wide} loadedDates={loadedDates} onOpenDay={onOpenDay}
-      onPickPerson={(p) => { setView(p.isPM ? 'pm' : p.role); setPersonKey(p.key); }} isMobile={isMobile} monthName={monthName}
+      onPickPerson={(p) => { if (onOpenPerson) { onOpenPerson(p); return; } setView(p.isPM ? 'pm' : p.role); setPersonKey(p.key); }} isMobile={isMobile} monthName={monthName}
       focus={focus} onSelectDate={onJumpDate} />;
   } else {
     body = <RoleBoard model={model} role={view} y={y} m={m} dim={dim} q={q} wide={wide} loadedDates={loadedDates}
@@ -288,7 +290,7 @@ export default function MonthSearch({
       {header}
       {focusDate && <SelectedDayCard date={focusDate} info={focusInfo} isToday={focusDate === todayIso()} compact={isMobile}
         onOpen={() => onOpenDay({ date: focusDate, day: dayNameOf(focusDate) })} onDismiss={() => setDismissedSeq(focus.seq)} />}
-      {!person && roleSwitch}
+      {!person && showRoleSwitch && roleSwitch}
       {body}
       {missing.length > 0 && (
         <SectionFooter style={{ marginTop: 14 }}>

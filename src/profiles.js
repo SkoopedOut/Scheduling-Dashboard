@@ -1,3 +1,4 @@
+import { BOOT } from './siteConfig.js';
 import { getToken, getTokenForScopes } from './auth.js';
 
 // ============================================================
@@ -15,8 +16,6 @@ import { getToken, getTokenForScopes } from './auth.js';
 // ============================================================
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
-const SHAREPOINT_SITE_URL = 'hubofficeinc.sharepoint.com:/sites/SchedulingTeam';
-const DRIVE_NAME = 'Documents';
 const PROFILE_PATH = 'Schedule/installers.json';
 
 export const SCHEMA_VERSION = 1;
@@ -41,7 +40,7 @@ function encodePath(p) {
 
 async function resolveDrive(token, cb) {
   if (!_siteId) {
-    const res = await fetch(`${GRAPH_BASE}/sites/${SHAREPOINT_SITE_URL}?${cb}`, {
+    const res = await fetch(`${GRAPH_BASE}/sites/${BOOT.siteUrl}?${cb}`, {
       headers: { Authorization: `Bearer ${token}`, 'Cache-Control': 'no-cache, no-store' },
     });
     if (!res.ok) throw new Error(`Couldn't reach the SharePoint site (${res.status}).`);
@@ -53,8 +52,8 @@ async function resolveDrive(token, cb) {
     });
     if (!res.ok) throw new Error(`Couldn't list document libraries (${res.status}).`);
     const drives = (await res.json()).value || [];
-    const drive = drives.find(d => d.name === DRIVE_NAME);
-    if (!drive) throw new Error(`Library "${DRIVE_NAME}" not found. Found: ${drives.map(d => d.name).join(', ')}`);
+    const drive = drives.find(d => d.name === BOOT.driveName);
+    if (!drive) throw new Error(`Library "${BOOT.driveName}" not found. Found: ${drives.map(d => d.name).join(', ')}`);
     _driveId = drive.id;
   }
   return _driveId;

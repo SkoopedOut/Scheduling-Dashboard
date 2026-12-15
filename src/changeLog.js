@@ -17,6 +17,11 @@ export function diffJobFields(oj, nj) {
   if ((oj.calledIn || "") !== (nj.calledIn || "")) parts.push(`PM ${oj.calledIn || "–"} → ${nj.calledIn || "–"}`);
   if ((oj.jobFolder || "") !== (nj.jobFolder || "")) parts.push(`Folder → ${(nj.jobFolder || "–").toUpperCase()}`);
   if ((oj.poJob || "") !== (nj.poJob || "")) parts.push(`PO → ${nj.poJob || "–"}`);
+  if (!!oj.costed !== !!nj.costed) parts.push(nj.costed ? "Marked job costed" : "No longer costed");
+  if ((oj.notes || "") !== (nj.notes || "")) parts.push("Scope of work edited");
+  if ((oj.internalNotes || "") !== (nj.internalNotes || "")) parts.push("Office notes edited");
+  if ((oj.driverReturn || "") !== (nj.driverReturn || "")) parts.push(`Driver return → ${nj.driverReturn || "–"}`);
+  if ((oj.trash || "") !== (nj.trash || "")) parts.push(`Trash → ${nj.trash || "–"}`);
   const oldCrew = new Set(oj.crew || []), newCrew = new Set(nj.crew || []);
   const added = [...newCrew].filter(n => !oldCrew.has(n));
   const removed = [...oldCrew].filter(n => !newCrew.has(n));

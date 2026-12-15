@@ -6,6 +6,7 @@
 // so the Schedule page reads like a native Apple app.
 import { useLayoutEffect, useRef, useState } from 'react';
 import { SYS, PM_COLORS } from '../scheduleUtils.js';
+import { SITE, pmLabel } from '../siteConfig.js';
 
 // Every color is a CSS variable so one stylesheet can switch the whole app
 // between dark and light (see THEME_VARS below). The JS tokens are just
@@ -188,6 +189,8 @@ const P = {
   moon: <path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2z" />,
   halfCircle: <><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none" /></>,
   calendarGoto: <><rect x="3.5" y="5" width="17" height="15.5" rx="3" /><path d="M3.5 10h17M8 3v4M16 3v4" /><path d="M9 15.2h6M12.6 12.8l2.4 2.4-2.4 2.4" /></>,
+  question: <><circle cx="12" cy="12" r="8.5" /><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.7" /><circle cx="12" cy="16.9" r=".7" fill="currentColor" /></>,
+  sparkle: <path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z" />,
   twoArrows: <><path d="M4 8h14M14.5 4.5L18 8l-3.5 3.5M20 16H6M9.5 12.5L6 16l3.5 3.5" /></>,
 };
 export function Icon({ name, size = 18, color = 'currentColor', weight = 1.9, style, title }) {
@@ -219,7 +222,7 @@ export function PMBadge({ initials, size = 'md' }) {
   const c = PM_COLORS[k] || A.gray;
   const d = size === 'sm' ? 20 : 24;
   return (
-    <span title={`Project manager ${k}`} className="tnum" style={{
+    <span title={pmLabel(k)} className="tnum" style={{
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
       minWidth: d, height: d, padding: '0 6px', borderRadius: 999, background: c, color: '#fff',
       fontSize: size === 'sm' ? 10.5 : 12, fontWeight: 700, letterSpacing: 0.2,
@@ -229,7 +232,7 @@ export function PMBadge({ initials, size = 'md' }) {
 
 export function QualBadge({ code }) {
   if (!code) return null;
-  const m = { T: [SYS.blue, 'Truck driver'], V: [SYS.orange, 'Van driver'], A: [SYS.green, 'Apprentice'] };
+  const m = { T: [SYS.blue, 'T = can drive the truck'], V: [SYS.orange, 'V = can drive the van'], A: [SYS.green, 'A = apprentice'] };
   const [c, t] = m[code] || [SYS.gray, code];
   return <Capsule color={c} size={10} title={t} style={{ marginLeft: 5, padding: '2px 5px' }}>{code}</Capsule>;
 }
@@ -238,9 +241,9 @@ export function QualBadge({ code }) {
 // Stephanie MacFarland, SM Half = partial, n = not needed, blank = unmarked.
 export function FolderIcon({ val }) {
   const v = (val || '').toLowerCase();
-  if (v === 'sm') return <Capsule color={SYS.green} title="Folder done by Stephanie MacFarland"><Icon name="checkmark" size={10} weight={2.6} />SM</Capsule>;
-  if (v === 'sm-half') return <Capsule color={SYS.cyan} title="Folder partly done by Stephanie MacFarland">SM ½</Capsule>;
-  if (v === 'y') return <Capsule color={SYS.orange} title="Needs a job folder — not done yet"><Icon name="folder" size={10} weight={2.2} />Needed</Capsule>;
+  if (v === 'sm') return <Capsule color={SYS.green} title={`Job folder done by ${SITE.folderOwner.name}`}><Icon name="checkmark" size={10} weight={2.6} />{SITE.folderOwner.initials}</Capsule>;
+  if (v === 'sm-half') return <Capsule color={SYS.cyan} title={`Job folder partly done by ${SITE.folderOwner.name}`}>{SITE.folderOwner.initials} ½</Capsule>;
+  if (v === 'y') return <Capsule color={SYS.orange} title="Job folder still needs to be made"><Icon name="folder" size={10} weight={2.2} />Needed</Capsule>;
   if (v === 'n') return <span title="No folder needed" style={{ color: A.label3, fontSize: 13 }}>–</span>;
   return <span title="Not marked" style={{ color: A.label4, fontSize: 13 }}>–</span>;
 }
@@ -290,7 +293,7 @@ export function Segmented({ options, value, onChange, size = 'md', ariaLabel, fu
       {options.map(o => {
         const on = o.id === value;
         return (
-          <button key={o.id} role="tab" aria-selected={on} onClick={() => onChange(o.id)} className="ap-btn" style={{
+          <button key={o.id} role="tab" aria-selected={on} onClick={() => onChange(o.id)} data-tip={o.tip} className="ap-btn" style={{
             position: 'relative', zIndex: 1, border: 'none', background: 'transparent', cursor: 'pointer',
             color: A.label, fontSize: size === 'sm' ? 12 : 13, fontWeight: on ? 600 : 500, padding: '0 8px',
             whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', borderRadius: 7,

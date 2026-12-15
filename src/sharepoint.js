@@ -1,19 +1,15 @@
 import { getToken } from './auth.js';
+import { BOOT } from './siteConfig.js';
 import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
 
-// ============================================================
-// UPDATE THIS — your SharePoint site URL
-// ============================================================
-const SHAREPOINT_SITE_URL = 'hubofficeinc.sharepoint.com:/sites/SchedulingTeam';
+// The SharePoint site and library come from public/config.json (siteConfig.js)
 
 // File path structure: Documents/Schedule/04 April 26/3-28-2026 Log Book.xlsx
-const DRIVE_NAME = 'Documents';
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
 
 const DAY_ORDER = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-const FOREMAN_ORDER = ['Jeremy','Phil','Matt','Kritter','Eddie','Craig','Ayotte','Brian'];
 
 // Cache the site ID and drive ID after first lookup (these never change)
 let _cachedSiteId = null;
@@ -175,7 +171,7 @@ async function resolveWeekFolder(driveId, fileInfo, token, cb) {
   // 2. Fall back: list "Schedule" and fuzzy-match the month folder
   const scheduleChildren = await listChildren(driveId, 'Schedule', token, cb);
   if (!scheduleChildren) {
-    throw new Error(`"Schedule" folder not found in drive "${DRIVE_NAME}".`);
+    throw new Error(`"Schedule" folder not found in drive "${BOOT.driveName}".`);
   }
   const fVariants = folderVariants(fileInfo.saturdayDate);
   const folder = scheduleChildren.find(c => c.folder && fVariants.some(v => normalizeName(c.name).includes(v)));
@@ -202,7 +198,7 @@ export async function fetchScheduleFromSharePoint(date = new Date()) {
 
   // Step 1: Resolve the SharePoint site ID (cached after first call)
   if (!_cachedSiteId) {
-    const siteUrl = `${GRAPH_BASE}/sites/${SHAREPOINT_SITE_URL}?${cb}`;
+    const siteUrl = `${GRAPH_BASE}/sites/${BOOT.siteUrl}?${cb}`;
     const siteResponse = await graphGet(siteUrl, token);
     if (!siteResponse.ok) throw new Error(`Failed to resolve site: ${siteResponse.status}`);
     const siteData = await siteResponse.json();
@@ -214,8 +210,8 @@ export async function fetchScheduleFromSharePoint(date = new Date()) {
     const drivesResponse = await graphGet(`${GRAPH_BASE}/sites/${_cachedSiteId}/drives?${cb}`, token);
     if (!drivesResponse.ok) throw new Error(`Failed to list drives: ${drivesResponse.status}`);
     const drivesData = await drivesResponse.json();
-    const drive = drivesData.value.find(d => d.name === DRIVE_NAME);
-    if (!drive) throw new Error(`Drive "${DRIVE_NAME}" not found. Available: ${drivesData.value.map(d => d.name).join(', ')}`);
+    const drive = drivesData.value.find(d => d.name === BOOT.driveName);
+    if (!drive) throw new Error(`Drive "${BOOT.driveName}" not found. Available: ${drivesData.value.map(d => d.name).join(', ')}`);
     _cachedDriveId = drive.id;
   }
 
