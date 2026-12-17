@@ -227,7 +227,7 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
         </Group>
       )}
 
-      {sections.map((rawSec, si) => { const sec = { ...rawSec, jobs: groupStops(rawSec.jobs) }; return (
+      {sections.map((rawSec, si) => { const sec = { ...rawSec, jobs: groupStops(rawSec.jobs, new Set(Object.keys(dayData?.crews || {}).map(h => h.toLowerCase()))) }; return (
         <section key={sec.key} style={{ marginBottom: 22 }} aria-label={sec.title}>
           <SectionHeader right={sec.note}>
             <span style={{ color: sec.key === 'ot' ? SYS.yellow : sec.key === 'x' ? SYS.red : A.label }}>{sec.title}</span>
@@ -328,7 +328,7 @@ function JobRow({ job, first, ...p }) {
       <td style={td}>
         <div style={{ fontSize: 15, fontWeight: 600, color: A.label, textDecoration: s.isCancelled ? 'line-through' : 'none', lineHeight: 1.3 }}>
           <Highlight text={job.customer} q={p.q} />
-          {job._stop && <Capsule color={SYS.purple} size={10} title={`Stop ${job._stop.i} of ${job._stop.n} — same PO / job # as the jobs next to it`} style={{ marginLeft: 7 }}>{`Stop ${job._stop.i} of ${job._stop.n}`}</Capsule>}
+          {job._stop && <Capsule color={SYS.purple} size={10} title={`Stop ${job._stop.i} of ${job._stop.n} — same foreman, same shift — earliest start goes first`} style={{ marginLeft: 7 }}>{`Stop ${job._stop.i} of ${job._stop.n}`}</Capsule>}
           {s.isNew && <Capsule color={SYS.green} size={10} title="Job # wasn’t on the day before — may need a new Teams chat" style={{ marginLeft: 7 }}>New</Capsule>}
           {s.isCosted && <Capsule color={SYS.green} size={10} title="Job costed" style={{ marginLeft: 7 }}>Job costed</Capsule>}
           {s.isCancelled && <Capsule color={SYS.red} size={10} title="Struck through in the log book. Left out of totals." style={{ marginLeft: 7 }}>Cancelled</Capsule>}

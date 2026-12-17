@@ -86,22 +86,26 @@ export function headcountMismatch(job){
   const all=people.length+drivers.length;
   return all>0&&men!==all&&men!==people.length;
 }
-// Group jobs that are stops of one multi-stop job: same PO / job # on the same
-// day (cancelled jobs stay out). Grouped jobs are pulled next to each other in
-// the order of the first stop, and each gets _stop = { i, n } (1-based). Jobs
+// Group the stops of a multi-stop shift: a foreman who is on two or more jobs
+// in the same shift (the caller passes one shift's jobs at a time) is doing
+// a multi-stop run. Those jobs are pulled together, ordered by onsite time
+// (earliest = first stop), and each gets _stop = { i, n, foreman } (1-based).
+// `foremen` is a Set of lowercased crew-header names. Cancelled jobs and jobs
 // that stand alone come back unchanged.
-export function groupStops(jobs){
-  const key=j=>j.cancelled?"":String(j.poJob||"").trim().toLowerCase();
-  const counts=new Map();
-  for(const j of jobs) if(key(j)) counts.set(key(j),(counts.get(key(j))||0)+1);
-  const seen=new Map(),out=[];
+export function groupStops(jobs,foremen){
+  const fOf=j=>j.cancelled?[]:(j.crew||[]).map(n=>canonicalName(n).toLowerCase()).filter(n=>n&&foremen?.has(n));
+  const byForeman=new Map();
+  for(const j of jobs) for(const f of fOf(j)){ if(!byForeman.has(f)) byForeman.set(f,[]); byForeman.get(f).push(j); }
+  const placed=new Set(),out=[];
   for(const j of jobs){
-    const k=key(j);
-    if(!k||counts.get(k)<2){ out.push(j); continue; }
-    if(seen.has(k)) continue;
-    const stops=jobs.filter(x=>key(x)===k);
-    seen.set(k,true);
-    stops.forEach((x,i)=>out.push({...x,_stop:{i:i+1,n:stops.length}}));
+    if(placed.has(j)) continue;
+    const f=fOf(j).find(x=>byForeman.get(x).length>1);
+    if(!f){ out.push(j); placed.add(j); continue; }
+    const stops=byForeman.get(f).filter(x=>!placed.has(x))
+      .map((x,idx)=>({x,idx,t:parseTimeToMinutes(x.onsiteTime)}))
+      .sort((p,q)=>(p.t??1e9)-(q.t??1e9)||p.idx-q.idx).map(e=>e.x);
+    const n=stops.length;
+    stops.forEach((x,i)=>{ placed.add(x); out.push({...x,_stop:{i:i+1,n,foreman:f}}); });
   }
   return out;
 }
