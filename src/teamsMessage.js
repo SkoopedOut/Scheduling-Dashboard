@@ -68,8 +68,7 @@ const label = (raw, profiles, useRealNames) =>
 
 // ── Foreman / driver classification ──────────────────────────
 // Foreman: the crew-header name(s) assigned to this job.
-// Driver: anyone tagged -T/-V on the job row, OR carrying a T/V qual
-//         in the week's roster, OR whose saved profile role implies it.
+// Driver: anyone tagged -T/-V on the job row.
 function buildQualIndex(weekData) {
   const drivers = new Set(); // lowercased roster names with a T/V qualification
   for (const d of Object.values(weekData || {})) {
@@ -104,10 +103,9 @@ function classifyCrew(job, dayData, weekData, driverIndex, profiles, useRealName
     const shown = label(clean, profiles, useRealNames);
     const isForeman = headerNames.has(key);
     const prof = profileFor(profiles, clean);
-    const isDriver =
-      hasDriverSuffix(raw) ||
-      driverIndex.has(key) ||
-      false;
+    // Only people marked as driving on this job (-T/-V) are drivers. A T/V
+    // qualification on the roster means "able to drive", not "driving today".
+    const isDriver = hasDriverSuffix(raw);
 
     if (isForeman) foremen.push(shown);
     else if (isDriver) drivers.push(shown);

@@ -111,6 +111,9 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
   }, [open, job?.id, dayName, initialTab]);
 
   const set = patch => setForm(f => ({ ...f, ...patch }));
+  // On computers every field sits in the same two-column grid: label on the
+  // left (fixed width), input filling the rest. Phones keep stacked rows.
+  const R = props => <FormRow {...props} stacked={isMobile ? props.stacked : false} labelWidth={isMobile ? undefined : 150} />;
   const dayData = week?.[targetDay];
   // Drivers are counted on their own, apart from the crew count
   const persons = form.crew.filter(n => !isNonPerson(n) && !hasDriverTag(n)).length;
@@ -154,54 +157,58 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
   const dateOf = d => week?.[d]?.date ? new Date(week[d].date + 'T12:00:00').toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' }) : '';
 
   return (
-    <Sheet open={open} onClose={onClose} isMobile={isMobile} width={820}
+    <Sheet open={open} onClose={onClose} isMobile={isMobile} width={1180}
       title={job ? `Edit #${job.num} ${job.customer}` : `New job · ${targetDay}`}
       subtitle={dayData?.date ? new Date(dayData.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : undefined}>
       <Segmented ariaLabel="Job sections" value={tab} onChange={setTab} style={{ marginBottom: 16, maxWidth: 360 }}
         options={[{ id: 'job', label: 'Job & crew' }, { id: 'notes', label: form.notes.trim() || form.internalNotes.trim() ? 'Notes •' : 'Notes' }]} />
       {tab === 'notes' && (
-        <div>
+        <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 24, alignItems: 'start' }}>
+          <div>
           <SectionHeader>Scope of work</SectionHeader>
-          <textarea value={form.notes} onChange={e => set({ notes: e.target.value })} rows={isMobile ? 7 : 8} aria-label="Scope of work" autoFocus
+          <textarea value={form.notes} onChange={e => set({ notes: e.target.value })} rows={isMobile ? 7 : 14} aria-label="Scope of work" autoFocus
             placeholder={'What the crew needs to know — scope details, site contact and phone, gate or door codes, elevator / loading dock booking, parking, punch items…'}
             className="ap-search ap-focus" style={{ ...fieldStyle, height: 'auto', padding: '12px', lineHeight: 1.5, resize: 'vertical' }} />
           <SectionFooter>Goes on the Scope of Work line of Teams messages, shows under the job on the schedule, and in the Job Notes tab of the backup log book.</SectionFooter>
-          <SectionHeader style={{ marginTop: 14 }}>Internal notes</SectionHeader>
-          <textarea value={form.internalNotes} onChange={e => set({ internalNotes: e.target.value })} rows={isMobile ? 6 : 7} aria-label="Internal notes"
+          </div>
+          <div>
+          <SectionHeader style={{ marginTop: isMobile ? 14 : 0 }}>Internal notes</SectionHeader>
+          <textarea value={form.internalNotes} onChange={e => set({ internalNotes: e.target.value })} rows={isMobile ? 6 : 14} aria-label="Internal notes"
             placeholder={'Office only — billing, costing, PM follow-ups, anything the crew shouldn’t get…'}
             className="ap-search ap-focus" style={{ ...fieldStyle, height: 'auto', padding: '12px', lineHeight: 1.5, resize: 'vertical', background: tint(SYS.yellow, 0.08) }} />
           <SectionFooter>Schedule notes for the office. Never sent to Teams and never shown on the TV.</SectionFooter>
+          </div>
         </div>
       )}
-      <div style={{ display: tab === 'job' ? 'grid' : 'none', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0,1fr) minmax(0,1fr)', gap: 16 }}>
+      <div style={{ display: tab === 'job' ? 'grid' : 'none', gridTemplateColumns: isMobile ? '1fr' : 'minmax(420px,0.85fr) minmax(0,1.15fr)', gap: 24, alignItems: 'start' }}>
         <div>
           <SectionHeader>Job</SectionHeader>
           <Group style={{ background: A.cell2 }}>
-            <FormRow first label="Job #" hint={taken ? `Taken by ${taken.customer}` : 'Slot number on the log book'}>
+            <R first label="Job #" hint={taken ? `Taken by ${taken.customer}` : 'Slot number on the log book'}>
               <TextInput value={form.num} onChange={v => set({ num: v.replace(/[^\d]/g, '') })} invalid={!!taken} style={{ width: 80, textAlign: 'center' }} ariaLabel="Job number" />
-            </FormRow>
-            <FormRow stacked label="Customer / job name"><TextInput value={form.customer} onChange={v => set({ customer: v })} placeholder="Customer or job name" /></FormRow>
-            <FormRow stacked label="PO # / job #"><TextInput value={form.poJob} onChange={v => set({ poJob: v })} placeholder="PO or job number" /></FormRow>
-            <FormRow stacked label="Location / address"><TextInput value={form.location} onChange={v => set({ location: v })} placeholder="Street address, city" /></FormRow>
-            <FormRow label="Onsite time" hint={isOvertimeStart(form.onsiteTime) ? 'Overtime start' : undefined}>
+            </R>
+            <R stacked label="Customer / job name"><TextInput value={form.customer} onChange={v => set({ customer: v })} placeholder="Customer or job name" /></R>
+            <R stacked label="PO # / job #"><TextInput value={form.poJob} onChange={v => set({ poJob: v })} placeholder="PO or job number" /></R>
+            <R stacked label="Location / address"><TextInput value={form.location} onChange={v => set({ location: v })} placeholder="Street address, city" /></R>
+            <R label="Onsite time" hint={isOvertimeStart(form.onsiteTime) ? 'Overtime start' : undefined}>
               <TextInput value={form.onsiteTime} onChange={v => set({ onsiteTime: v })} placeholder="Start time" style={{ width: 120 }} ariaLabel="Onsite time" />
-            </FormRow>
-            <FormRow label="Trucks"><TextInput value={form.trucks} onChange={v => set({ trucks: v })} placeholder="Truck # or na" style={{ width: 150 }} ariaLabel="Trucks" /></FormRow>
-            <FormRow label="# of men" hint={`Crew only — leave blank to use the crew count (${persons})${driverCount ? `. Drivers (${driverCount}) are counted separately` : ''}`}>
+            </R>
+            <R label="Trucks"><TextInput value={form.trucks} onChange={v => set({ trucks: v })} placeholder="Truck # or na" style={{ width: 150 }} ariaLabel="Trucks" /></R>
+            <R label="# of men" hint={`Crew only — leave blank to use the crew count (${persons})${driverCount ? `. Drivers (${driverCount}) are counted separately` : ''}`}>
               <TextInput value={form.numMen} onChange={v => set({ numMen: v })} placeholder={String(persons)} style={{ width: 80, textAlign: 'center' }} ariaLabel="Number of men" />
-            </FormRow>
-            <FormRow label="Called in by">
+            </R>
+            <R label="Called in by">
               <SelectField value={form.calledIn} onChange={v => set({ calledIn: v })} style={{ width: 110 }} ariaLabel="Called in by">
                 {pmOpts.map(p => <option key={p} value={p}>{p || '—'}</option>)}
               </SelectField>
-            </FormRow>
+            </R>
             <FormRow stacked label="Job folder">
               <Segmented ariaLabel="Job folder" value={form.jobFolder} onChange={v => set({ jobFolder: v })} options={FOLDER_OPTS} />
             </FormRow>
-            <FormRow stacked label="Trash coming back"><TextInput value={form.trash} onChange={v => set({ trash: v })} placeholder="What’s coming back, if anything" /></FormRow>
-            <FormRow stacked label="Driver emptying truck & W/H arrival"><TextInput value={form.driverReturn} onChange={v => set({ driverReturn: v })} placeholder="Driver and about when" /></FormRow>
-            <FormRow label="Job costed" hint="Job is done and costed"><Switch checked={form.costed} onChange={v => set({ costed: v })} ariaLabel="Job costed" /></FormRow>
-            <FormRow label="Cancelled" hint="Shows struck through"><Switch checked={form.cancelled} onChange={v => set({ cancelled: v })} ariaLabel="Cancelled" /></FormRow>
+            <R stacked label="Trash coming back"><TextInput value={form.trash} onChange={v => set({ trash: v })} placeholder="What’s coming back, if anything" /></R>
+            <R stacked label="Driver emptying truck & W/H arrival"><TextInput value={form.driverReturn} onChange={v => set({ driverReturn: v })} placeholder="Driver and about when" /></R>
+            <R label="Job costed" hint="Job is done and costed"><Switch checked={form.costed} onChange={v => set({ costed: v })} ariaLabel="Job costed" /></R>
+            <R label="Cancelled" hint="Shows struck through"><Switch checked={form.cancelled} onChange={v => set({ cancelled: v })} ariaLabel="Cancelled" /></R>
           </Group>
 
           <SectionHeader style={{ marginTop: 18 }}>Day</SectionHeader>
@@ -347,6 +354,7 @@ function CrewPicker({ dayData, crew, setCrew, jobId, onsiteTime, poJob }) {
   const [filter, setFilter] = useState('');
   const [freeOnly, setFreeOnly] = useState('all');
   const [custom, setCustom] = useState('');
+  const [addAs, setAddAs] = useState('crew'); // tapping a name below adds them as crew or as a driver
   const slot = isOvertimeStart(onsiteTime) ? 'ot' : 'am';
 
   // name -> other jobs today that use them
@@ -445,6 +453,11 @@ function CrewPicker({ dayData, crew, setCrew, jobId, onsiteTime, poJob }) {
       <SectionHeader style={{ marginTop: 18 }} right={<span className="tnum"><span style={{ color: SYS.green }}>{counts.free} free</span> · <span style={{ color: SYS.orange }}>{counts.busy} busy</span> · <span style={{ color: SYS.red }}>{counts.out} out</span></span>}>
         Available {dayData?.day ? `on ${dayData.day}` : ''}
       </SectionHeader>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+        <span style={{ fontSize: 13, color: A.label2, whiteSpace: 'nowrap' }}>Tap a name to add as</span>
+        <Segmented ariaLabel="Add as" value={addAs} onChange={setAddAs} fullWidth={false} style={{ width: 190 }}
+          options={[{ id: 'crew', label: 'Crew' }, { id: 'driver', label: 'Driver' }]} />
+      </div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
         <TextInput value={filter} onChange={setFilter} placeholder="Find someone" style={{ height: 34, fontSize: 14 }} ariaLabel="Filter roster" />
         <Segmented ariaLabel="Show" value={freeOnly} onChange={setFreeOnly} options={[{ id: 'all', label: 'All' }, { id: 'free', label: 'Free' }]} fullWidth={false} style={{ width: 130, flexShrink: 0 }} />
@@ -468,7 +481,7 @@ function CrewPicker({ dayData, crew, setCrew, jobId, onsiteTime, poJob }) {
                 )}
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {names.map(n => <PersonChip key={n.name} name={n.name} qual={n.qual} bold={n.foreman} status={statusOf(n.name)} uses={usage.get(lc(n.name))} out={outSet.get(lc(n.name))} onAdd={() => add(n.name, g.key === 'drivers')} />)}
+                {names.map(n => <PersonChip key={n.name} name={n.name} qual={n.qual} bold={n.foreman} status={statusOf(n.name)} uses={usage.get(lc(n.name))} out={outSet.get(lc(n.name))} onAdd={() => add(n.name, addAs === 'driver' || g.key === 'drivers')} />)}
               </div>
             </Group>
           );

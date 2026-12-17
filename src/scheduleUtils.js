@@ -86,6 +86,25 @@ export function headcountMismatch(job){
   const all=people.length+drivers.length;
   return all>0&&men!==all&&men!==people.length;
 }
+// Group jobs that are stops of one multi-stop job: same PO / job # on the same
+// day (cancelled jobs stay out). Grouped jobs are pulled next to each other in
+// the order of the first stop, and each gets _stop = { i, n } (1-based). Jobs
+// that stand alone come back unchanged.
+export function groupStops(jobs){
+  const key=j=>j.cancelled?"":String(j.poJob||"").trim().toLowerCase();
+  const counts=new Map();
+  for(const j of jobs) if(key(j)) counts.set(key(j),(counts.get(key(j))||0)+1);
+  const seen=new Map(),out=[];
+  for(const j of jobs){
+    const k=key(j);
+    if(!k||counts.get(k)<2){ out.push(j); continue; }
+    if(seen.has(k)) continue;
+    const stops=jobs.filter(x=>key(x)===k);
+    seen.set(k,true);
+    stops.forEach((x,i)=>out.push({...x,_stop:{i:i+1,n:stops.length}}));
+  }
+  return out;
+}
 export function isNonPerson(name){
   const s=String(name).trim();
   if(isStopLabel(s)) return true;

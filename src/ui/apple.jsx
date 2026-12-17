@@ -490,12 +490,12 @@ export function SelectField({ value, onChange, children, style, ariaLabel }) {
   );
 }
 // Settings-style row: label on the left, control on the right
-export function FormRow({ label, hint, children, first, stacked }) {
+export function FormRow({ label, hint, children, first, stacked, labelWidth }) {
   return (
     <div style={{ padding: '0 16px' }}>
       <div style={{ display: 'flex', flexDirection: stacked ? 'column' : 'row', alignItems: stacked ? 'stretch' : 'center', gap: stacked ? 6 : 12,
         padding: '10px 0', borderTop: first ? 'none' : `0.5px solid ${A.sep}`, minHeight: 44 }}>
-        <div style={{ flex: stacked ? undefined : 1, minWidth: 0 }}>
+        <div style={{ flex: stacked ? undefined : (labelWidth ? `0 0 ${labelWidth}px` : 1), minWidth: 0 }}>
           <div style={{ fontSize: 15, color: A.label }}>{label}</div>
           {hint && <div style={{ fontSize: 12, color: A.label2, marginTop: 2 }}>{hint}</div>}
         </div>
@@ -508,19 +508,29 @@ export function FormRow({ label, hint, children, first, stacked }) {
 // ── Sheet (modal card; bottom sheet on phones) ───────────────
 export function Sheet({ open, onClose, title, subtitle, children, isMobile, accessory, width = 560 }) {
   const ref = useRef(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const downOnBackdrop = useRef(false);
+  // Runs once per open. It used to depend on onClose, which is a new function
+  // on every render, so any refresh re-focused the dialog and pulled the
+  // cursor out of the field being typed in.
   useLayoutEffect(() => {
     if (!open) return;
-    const h = e => { if (e.key === 'Escape') onClose(); };
+    const h = e => { if (e.key === 'Escape') closeRef.current(); };
     window.addEventListener('keydown', h);
-    ref.current?.focus();
+    if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
     return () => window.removeEventListener('keydown', h);
-  }, [open, onClose]);
+  }, [open]);
   if (!open) return null;
+  // Close only when the click both started and ended on the dim backdrop.
+  // Selecting text in a field and letting go outside the card used to count
+  // as a click on the backdrop and closed the pop-up.
   return (
-    <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 900, background: 'var(--ap-scrim)', backdropFilter: 'blur(8px) saturate(120%)', WebkitBackdropFilter: 'blur(8px) saturate(120%)',
+    <div onMouseDown={e => { downOnBackdrop.current = e.target === e.currentTarget; }}
+      onClick={e => { if (downOnBackdrop.current && e.target === e.currentTarget) onClose(); downOnBackdrop.current = false; }} style={{ position: 'fixed', inset: 0, zIndex: 900, background: 'var(--ap-scrim)', backdropFilter: 'blur(8px) saturate(120%)', WebkitBackdropFilter: 'blur(8px) saturate(120%)',
       display: 'flex', alignItems: isMobile ? 'flex-end' : 'center', justifyContent: 'center', padding: isMobile ? 0 : 24 }}>
       <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined} onClick={e => e.stopPropagation()} className="ap-fade glass-strong"
-        style={{ outline: 'none', width: '100%', maxWidth: isMobile ? 'none' : width, maxHeight: isMobile ? '88vh' : '84vh', overflow: 'auto',
+        style={{ outline: 'none', width: '100%', maxWidth: isMobile ? 'none' : width, maxHeight: isMobile ? '88vh' : '90vh', overflow: 'auto',
           borderRadius: isMobile ? '22px 22px 0 0' : 22,
           paddingBottom: isMobile ? 'calc(16px + env(safe-area-inset-bottom))' : 16 }}>
         {isMobile && <div style={{ width: 36, height: 5, borderRadius: 3, background: A.fill, margin: '7px auto 0' }} />}

@@ -124,7 +124,7 @@ export function buildMonth(weeksCache, y, m, profiles) {
   const list = [...people.values()];
   for (const p of list) {
     const r = p.profRole || '';
-    p.role = r === 'foreman' ? 'foreman' : r.startsWith('apprentice') ? 'apprentice' : r === 'laborer' ? 'journeyman'
+    p.role = r === 'foreman' ? 'foreman' : r.startsWith('apprentice') ? 'apprentice' : (r === 'laborer' || r === 'journeyman') ? 'journeyman'
       : p.foreman ? 'foreman' : p.apprentice ? 'apprentice' : 'journeyman';
     p.roleLabel = r ? ROLE_LABEL[r] : ROLE_SINGULAR[p.role];
     p.jobCount = p.entries.filter(e => !e.cancelled).length;
