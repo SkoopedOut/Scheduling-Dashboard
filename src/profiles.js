@@ -21,6 +21,7 @@ const PROFILE_PATH = 'Schedule/installers.json';
 export const SCHEMA_VERSION = 1;
 
 export const ROLES = [
+  { id: 'journeyman',   label: 'Journeyman'   },
   { id: 'laborer',      label: 'Laborer'      },
   { id: 'apprentice-1', label: 'Apprentice 1' },
   { id: 'apprentice-2', label: 'Apprentice 2' },

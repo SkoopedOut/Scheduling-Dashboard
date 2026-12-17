@@ -7,7 +7,7 @@ import { menCount } from './scheduleUtils.js';
 import { useState, useEffect, Fragment } from 'react';
 import {
   PM_COLORS, SYS, foremanColor, isOvertimeStart, isNonPerson, isStopLabel, isDriverTag, hasDriverTag,
-  canonicalName, getNewJobIds, isNewJob, getMovedCrew, getConflictsForDay, hasTruck, jobMatchesQuery, splitCrew, headcountMismatch,
+  canonicalName, getNewJobIds, isNewJob, getMovedCrew, getConflictsForDay, hasTruck, jobMatchesQuery, splitCrew, headcountMismatch, groupStops,
 } from './scheduleUtils.js';
 import { A, tint, Icon, Capsule, PMBadge, FolderIcon, Group, SectionHeader, SectionFooter, Highlight, TintedButton } from './ui/apple.jsx';
 import { HelpDot } from './ui/Tooltip.jsx';
@@ -227,7 +227,7 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
         </Group>
       )}
 
-      {sections.map((sec, si) => (
+      {sections.map((rawSec, si) => { const sec = { ...rawSec, jobs: groupStops(rawSec.jobs, new Set(Object.keys(dayData?.crews || {}).map(h => h.toLowerCase()))) }; return (
         <section key={sec.key} style={{ marginBottom: 22 }} aria-label={sec.title}>
           <SectionHeader right={sec.note}>
             <span style={{ color: sec.key === 'ot' ? SYS.yellow : sec.key === 'x' ? SYS.red : A.label }}>{sec.title}</span>
@@ -237,7 +237,7 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
             ? <Group>{sec.jobs.map((job, i) => <JobCell key={`${job.num}-${i}`} job={job} first={i === 0} {...rowProps} />)}</Group>
             : <Group><JobTable jobs={sec.jobs} showHead={si === 0} {...rowProps} /></Group>}
         </section>
-      ))}
+      ); })}
 
       {visibleJobs.length > 0 && (
         <SectionFooter style={{ paddingTop: 0 }}>
@@ -328,6 +328,7 @@ function JobRow({ job, first, ...p }) {
       <td style={td}>
         <div style={{ fontSize: 15, fontWeight: 600, color: A.label, textDecoration: s.isCancelled ? 'line-through' : 'none', lineHeight: 1.3 }}>
           <Highlight text={job.customer} q={p.q} />
+          {job._stop && <Capsule color={SYS.purple} size={10} title={`Stop ${job._stop.i} of ${job._stop.n} — same foreman, same shift — earliest start goes first`} style={{ marginLeft: 7 }}>{`Stop ${job._stop.i} of ${job._stop.n}`}</Capsule>}
           {s.isNew && <Capsule color={SYS.green} size={10} title="Job # wasn’t on the day before — may need a new Teams chat" style={{ marginLeft: 7 }}>New</Capsule>}
           {s.isCosted && <Capsule color={SYS.green} size={10} title="Job costed" style={{ marginLeft: 7 }}>Job costed</Capsule>}
           {s.isCancelled && <Capsule color={SYS.red} size={10} title="Struck through in the log book. Left out of totals." style={{ marginLeft: 7 }}>Cancelled</Capsule>}
@@ -371,6 +372,7 @@ function JobCell({ job, first, ...p }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span className="tnum" style={{ fontSize: 15, fontWeight: 600, color: !job.onsiteTime ? A.label3 : s.isOT ? SYS.yellow : A.label2 }}>{job.onsiteTime || 'TBD'}</span>
           {s.isOT && <Capsule color={SYS.yellow} size={10} title={`Overtime: starts before ${overtimeText().before}, or at ${overtimeText().from} or later`}>OT</Capsule>}
+          {job._stop && <Capsule color={SYS.purple} size={10}>{`Stop ${job._stop.i} of ${job._stop.n}`}</Capsule>}
           {s.isNew && <Capsule color={SYS.green} size={10}>New</Capsule>}
           {s.isCosted && <Capsule color={SYS.green} size={10}>Job costed</Capsule>}
           {s.isCancelled && <Capsule color={SYS.red} size={10}>Cancelled</Capsule>}

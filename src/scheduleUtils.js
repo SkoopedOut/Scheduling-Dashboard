@@ -86,6 +86,30 @@ export function headcountMismatch(job){
   const all=people.length+drivers.length;
   return all>0&&men!==all&&men!==people.length;
 }
+// Group the stops of a multi-stop shift: a foreman who is on two or more jobs
+// in the same shift (the caller passes one shift's jobs at a time) is doing
+// a multi-stop run. Those jobs are pulled together, ordered by onsite time
+// (earliest = first stop), and each gets _stop = { i, n, foreman } (1-based).
+// `foremen` is a Set of lowercased crew-header names. Cancelled jobs and jobs
+// that stand alone come back unchanged.
+export function groupStops(jobs,foremen){
+  const fOf=j=>j.cancelled?[]:(j.crew||[]).map(n=>canonicalName(n).toLowerCase()).filter(n=>n&&foremen?.has(n));
+  const byForeman=new Map();
+  for(const j of jobs) for(const f of fOf(j)){ if(!byForeman.has(f)) byForeman.set(f,[]); byForeman.get(f).push(j); }
+  const placed=new Set(),out=[];
+  for(const j of jobs){
+    if(placed.has(j)) continue;
+    const f=fOf(j).find(x=>byForeman.get(x).length>1);
+    if(!f){ out.push(j); placed.add(j); continue; }
+    const stops=byForeman.get(f).filter(x=>!placed.has(x))
+      .map((x,idx)=>({x,idx,t:parseTimeToMinutes(x.onsiteTime)}))
+      .sort((p,q)=>(p.t??1e9)-(q.t??1e9)||p.idx-q.idx).map(e=>e.x);
+    const n=stops.length;
+    if(n<2){ out.push(j); placed.add(j); continue; } // other stops already taken by another foreman's run
+    stops.forEach((x,i)=>{ placed.add(x); out.push({...x,_stop:{i:i+1,n,foreman:f}}); });
+  }
+  return out;
+}
 export function isNonPerson(name){
   const s=String(name).trim();
   if(isStopLabel(s)) return true;
@@ -213,6 +237,9 @@ export function getConflictsForDay(dayData){
   const jobs=(dayData?.jobs||[]).filter(j=>!j.cancelled);
   // name -> slot -> Map(jobKey -> job)
   const personMap={};
+  // A foreman on several jobs in one shift is a multi-stop run, not a
+  // double booking: those jobs are grouped as stops instead of flagged.
+  const foremen=new Set(Object.keys(dayData?.crews||{}).map(h=>h.toLowerCase()));
   for(const job of jobs){
     const slot=jobSlot(job);
     const key=job.poJob?String(job.poJob):`__num_${job.num}`;
@@ -230,6 +257,12 @@ export function getConflictsForDay(dayData){
     const maxSlot=Math.max(slots.am.size,slots.ot.size);
     if(maxSlot>1){
       const jobsInBusiestSlot=slots.am.size>=slots.ot.size?slots.am:slots.ot;
+      // A foreman with different start times is doing a multi-stop run (shown
+      // as stops). Only a shared start time is a real double booking.
+      if(foremen.has(name.toLowerCase())){
+        const times=Array.from(jobsInBusiestSlot.values()).map(j=>parseTimeToMinutes(j.onsiteTime)).filter(t=>t!=null);
+        if(new Set(times).size===times.length) continue;
+      }
       out.push({name,count:maxSlot,jobs:Array.from(jobsInBusiestSlot.values())});
     }
   }
