@@ -93,6 +93,13 @@ function formFromJob(job) {
     costed: !!job.costed, cancelled: !!job.cancelled, trash: s(job.trash), driverReturn: s(job.driverReturn), notes: s(job.notes), internalNotes: s(job.internalNotes) };
 }
 
+// Defined at module level on purpose: a component created inside the editor
+// would be a new type on every render and remount (and unfocus) each field
+// after a single keystroke.
+function R({ isMobile, ...props }) {
+  return <FormRow {...props} stacked={isMobile ? props.stacked : false} labelWidth={isMobile ? undefined : 150} />;
+}
+
 export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDelete, isMobile, initialTab = 'job', weeksCache, requestWeek, canWriteDate }) {
   const [form, setForm] = useState(() => (job ? formFromJob(job) : blankForm(week?.[dayName])));
   const [targetDay, setTargetDay] = useState(dayName);
@@ -113,7 +120,6 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
   const set = patch => setForm(f => ({ ...f, ...patch }));
   // On computers every field sits in the same two-column grid: label on the
   // left (fixed width), input filling the rest. Phones keep stacked rows.
-  const R = props => <FormRow {...props} stacked={isMobile ? props.stacked : false} labelWidth={isMobile ? undefined : 150} />;
   const dayData = week?.[targetDay];
   // Drivers are counted on their own, apart from the crew count
   const persons = form.crew.filter(n => !isNonPerson(n) && !hasDriverTag(n)).length;
@@ -184,20 +190,20 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
         <div>
           <SectionHeader>Job</SectionHeader>
           <Group style={{ background: A.cell2 }}>
-            <R first label="Job #" hint={taken ? `Taken by ${taken.customer}` : 'Slot number on the log book'}>
+            <R isMobile={isMobile} first label="Job #" hint={taken ? `Taken by ${taken.customer}` : 'Slot number on the log book'}>
               <TextInput value={form.num} onChange={v => set({ num: v.replace(/[^\d]/g, '') })} invalid={!!taken} style={{ width: 80, textAlign: 'center' }} ariaLabel="Job number" />
             </R>
-            <R stacked label="Customer / job name"><TextInput value={form.customer} onChange={v => set({ customer: v })} placeholder="Customer or job name" /></R>
-            <R stacked label="PO # / job #"><TextInput value={form.poJob} onChange={v => set({ poJob: v })} placeholder="PO or job number" /></R>
-            <R stacked label="Location / address"><TextInput value={form.location} onChange={v => set({ location: v })} placeholder="Street address, city" /></R>
-            <R label="Onsite time" hint={isOvertimeStart(form.onsiteTime) ? 'Overtime start' : undefined}>
+            <R isMobile={isMobile} stacked label="Customer / job name"><TextInput value={form.customer} onChange={v => set({ customer: v })} placeholder="Customer or job name" /></R>
+            <R isMobile={isMobile} stacked label="PO # / job #"><TextInput value={form.poJob} onChange={v => set({ poJob: v })} placeholder="PO or job number" /></R>
+            <R isMobile={isMobile} stacked label="Location / address"><TextInput value={form.location} onChange={v => set({ location: v })} placeholder="Street address, city" /></R>
+            <R isMobile={isMobile} label="Onsite time" hint={isOvertimeStart(form.onsiteTime) ? 'Overtime start' : undefined}>
               <TextInput value={form.onsiteTime} onChange={v => set({ onsiteTime: v })} placeholder="Start time" style={{ width: 120 }} ariaLabel="Onsite time" />
             </R>
-            <R label="Trucks"><TextInput value={form.trucks} onChange={v => set({ trucks: v })} placeholder="Truck # or na" style={{ width: 150 }} ariaLabel="Trucks" /></R>
-            <R label="# of men" hint={`Crew only — leave blank to use the crew count (${persons})${driverCount ? `. Drivers (${driverCount}) are counted separately` : ''}`}>
+            <R isMobile={isMobile} label="Trucks"><TextInput value={form.trucks} onChange={v => set({ trucks: v })} placeholder="Truck # or na" style={{ width: 150 }} ariaLabel="Trucks" /></R>
+            <R isMobile={isMobile} label="# of men" hint={`Crew only — leave blank to use the crew count (${persons})${driverCount ? `. Drivers (${driverCount}) are counted separately` : ''}`}>
               <TextInput value={form.numMen} onChange={v => set({ numMen: v })} placeholder={String(persons)} style={{ width: 80, textAlign: 'center' }} ariaLabel="Number of men" />
             </R>
-            <R label="Called in by">
+            <R isMobile={isMobile} label="Called in by">
               <SelectField value={form.calledIn} onChange={v => set({ calledIn: v })} style={{ width: 110 }} ariaLabel="Called in by">
                 {pmOpts.map(p => <option key={p} value={p}>{p || '—'}</option>)}
               </SelectField>
@@ -205,10 +211,10 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
             <FormRow stacked label="Job folder">
               <Segmented ariaLabel="Job folder" value={form.jobFolder} onChange={v => set({ jobFolder: v })} options={FOLDER_OPTS} />
             </FormRow>
-            <R stacked label="Trash coming back"><TextInput value={form.trash} onChange={v => set({ trash: v })} placeholder="What’s coming back, if anything" /></R>
-            <R stacked label="Driver emptying truck & W/H arrival"><TextInput value={form.driverReturn} onChange={v => set({ driverReturn: v })} placeholder="Driver and about when" /></R>
-            <R label="Job costed" hint="Job is done and costed"><Switch checked={form.costed} onChange={v => set({ costed: v })} ariaLabel="Job costed" /></R>
-            <R label="Cancelled" hint="Shows struck through"><Switch checked={form.cancelled} onChange={v => set({ cancelled: v })} ariaLabel="Cancelled" /></R>
+            <R isMobile={isMobile} stacked label="Trash coming back"><TextInput value={form.trash} onChange={v => set({ trash: v })} placeholder="What’s coming back, if anything" /></R>
+            <R isMobile={isMobile} stacked label="Driver emptying truck & W/H arrival"><TextInput value={form.driverReturn} onChange={v => set({ driverReturn: v })} placeholder="Driver and about when" /></R>
+            <R isMobile={isMobile} label="Job costed" hint="Job is done and costed"><Switch checked={form.costed} onChange={v => set({ costed: v })} ariaLabel="Job costed" /></R>
+            <R isMobile={isMobile} label="Cancelled" hint="Shows struck through"><Switch checked={form.cancelled} onChange={v => set({ cancelled: v })} ariaLabel="Cancelled" /></R>
           </Group>
 
           <SectionHeader style={{ marginTop: 18 }}>Day</SectionHeader>
