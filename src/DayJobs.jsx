@@ -265,15 +265,15 @@ const TH = { padding: '9px 10px', textAlign: 'left', fontSize: 12, fontWeight: 6
 function JobTable({ jobs, showHead, ...p }) {
   return (
     <div style={{ overflowX: 'auto' }}>
-      <table style={{ width: '100%', minWidth: 960, borderCollapse: 'collapse', tableLayout: 'fixed' }}>
+      <table style={{ width: '100%', minWidth: 900, borderCollapse: 'collapse', tableLayout: 'fixed' }}>
         <colgroup>
           <col style={{ width: 104 }} />
-          <col style={{ width: '27%' }} />
-          <col style={{ width: 92 }} />
+          <col style={{ width: '30%' }} />
+          <col style={{ width: 84 }} />
           <col style={{ width: 62 }} />
-          <col />
+          <col style={{ width: '22%' }} />
           <col style={{ width: 56 }} />
-          <col style={{ width: 104 }} />
+          <col style={{ width: 138 }} />
         </colgroup>
         {showHead && (
           <thead><tr>

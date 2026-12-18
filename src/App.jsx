@@ -457,8 +457,12 @@ export default function App(){
   // Each other week is read fresh from SharePoint and copied to Snapshots
   // before it is changed; a week whose backup copy fails is left alone.
   async function saveJobWithCopies(day,job,opts){
-    const {alsoDates=[],...rest}=opts||{};
-    const ok=await editWeek(editSatRef.current,w=>upsertJob(w,day,job,rest));
+    const {alsoDates=[],moveAway=false,...rest}=opts||{};
+    // Moving to another week: copy there first, remove the original only if every copy landed
+    if(moveAway&&!Object.keys(datesByWeek(alsoDates,ds=>getSaturdayKey(new Date(ds+"T12:00:00")))).every(k=>isStoreWeek(k)&&k!==editSatRef.current)){
+      setSaveState({status:"error",message:"That date is outside the weeks the site can write to."});return false;
+    }
+    const ok=moveAway?true:await editWeek(editSatRef.current,w=>upsertJob(w,day,job,rest));
     if(!ok||!alsoDates.length) return ok;
     const roster=masterRef.current?.roster;
     const groups=datesByWeek(alsoDates,ds=>getSaturdayKey(new Date(ds+"T12:00:00")));
@@ -476,8 +480,12 @@ export default function App(){
       }catch(e){ failed.push(`${satKeyToLabel(sat)}: ${e.message}`); }
       done++;
     }
+    if(moveAway&&!failed.length){
+      const gone=await editWeek(editSatRef.current,w=>deleteJob(w,rest.fromDay,job.id));
+      if(!gone) return false;
+    }
     setSaveState({status:"copied",total:sats.length,failed,at:Date.now()});
-    return true;
+    return !(moveAway&&failed.length);
   }
   // Save the global roster, show it on every loaded week, then rewrite
   // the backup log books from this week on in the background.

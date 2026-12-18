@@ -146,7 +146,7 @@ export default function RosterTab({ crews, pools, unavailable, unassigned, jobs,
       <SectionHeader>Available pool</SectionHeader>
       <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(240px, 1fr))', gap: 14 }}>
         {[
-          { title: 'Laborers', data: pools?.laborers || [], color: SYS.green },
+          { title: 'Laborers', data: pools?.laborers || [], color: SYS.purple },
           { title: 'Drivers', data: pools?.drivers || [], color: SYS.orange },
           { title: 'Extra', data: pools?.extra || [], color: SYS.purple },
           ...(unassignedList.length ? [{ title: 'Unassigned', data: unassignedList, color: SYS.yellow, hint: 'On the roster but not under any crew or pool' }] : []),
