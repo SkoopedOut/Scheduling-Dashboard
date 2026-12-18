@@ -5,18 +5,18 @@
 import { useEffect, useState } from 'react';
 import { A, Icon, Sheet, Group, SectionHeader, SectionFooter, FormRow, TextInput, SelectField, FilledButton, GrayButton, PlainButton, CircleButton, Spinner } from '../ui/apple.jsx';
 import { SYS } from '../scheduleUtils.js';
-import { SITE, COLOR_NAMES, cleanSettings } from '../siteConfig.js';
+import { SITE, COLOR_NAMES, FOREMAN_COLOR_NAMES, cleanSettings } from '../siteConfig.js';
 
 const clone = o => JSON.parse(JSON.stringify(o));
 const hours = Array.from({ length: 25 }, (_, h) => h);
 const hourName = h => h === 0 || h === 24 ? '12 AM' : h === 12 ? '12 PM' : h < 12 ? `${h} AM` : `${h - 12} PM`;
 
-function ColorPick({ value, onChange, label }) {
+function ColorPick({ value, onChange, label, names = COLOR_NAMES }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
       <span aria-hidden style={{ width: 14, height: 14, borderRadius: 7, background: SYS[value] || SYS.gray, flexShrink: 0 }} />
       <SelectField value={value} onChange={onChange} ariaLabel={label} style={{ width: 100 }}>
-        {COLOR_NAMES.map(c => <option key={c} value={c}>{c[0].toUpperCase() + c.slice(1)}</option>)}
+        {names.map(c => <option key={c} value={c}>{c[0].toUpperCase() + c.slice(1)}</option>)}
       </SelectField>
     </div>
   );
@@ -91,12 +91,12 @@ export default function SettingsSheet({ open, onClose, isMobile, file, onSave, c
       </Group>
       <SectionFooter style={{ marginBottom: 18 }}>The initials written in the log book’s “Called in” column. Names show in tooltips and the glossary.</SectionFooter>
 
-      <SectionHeader right={!ro && <PlainButton onClick={() => set({ foremen: [...d.foremen, { name: '', color: COLOR_NAMES[d.foremen.length % COLOR_NAMES.length] }] })} style={{ fontSize: 14 }}><Icon name="plus" size={15} weight={2.4} />Add foreman</PlainButton>}>Foremen</SectionHeader>
+      <SectionHeader right={!ro && <PlainButton onClick={() => set({ foremen: [...d.foremen, { name: '', color: FOREMAN_COLOR_NAMES[d.foremen.length % FOREMAN_COLOR_NAMES.length] }] })} style={{ fontSize: 14 }}><Icon name="plus" size={15} weight={2.4} />Add foreman</PlainButton>}>Foremen</SectionHeader>
       <Group style={{ marginBottom: 6, padding: '6px 12px' }}>
         {d.foremen.map((f, i) => (
           <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 0' }}>
             <TextInput value={f.name} onChange={v => setList('foremen', i, { name: v })} readOnly={ro} placeholder="Name as written on the roster" style={{ flex: 1, minWidth: 100 }} ariaLabel="Foreman name" />
-            <ColorPick value={f.color} onChange={v => setList('foremen', i, { color: v })} label="Foreman color" />
+            <ColorPick value={f.color} onChange={v => setList('foremen', i, { color: v })} label="Foreman color" names={FOREMAN_COLOR_NAMES} />
             {!ro && <>
               <CircleButton icon="chevronLeft" onClick={() => move('foremen', i, -1)} ariaLabel="Move up" size={30} disabled={i === 0} />
               <CircleButton icon="chevronRight" onClick={() => move('foremen', i, 1)} ariaLabel="Move down" size={30} disabled={i === d.foremen.length - 1} />
@@ -105,7 +105,7 @@ export default function SettingsSheet({ open, onClose, isMobile, file, onSave, c
           </div>
         ))}
       </Group>
-      <SectionFooter style={{ marginBottom: 18 }}>Sets each foreman’s color. Foremen are still found on the roster by their bold name; anyone not listed here gets a color automatically.</SectionFooter>
+      <SectionFooter style={{ marginBottom: 18 }}>Sets each foreman’s color. Blue and green aren’t offered because journeymen are always blue and apprentices green. Foremen are still found on the roster by their bold name; anyone not listed here gets a color automatically.</SectionFooter>
 
       {err && <div role="alert" style={{ color: SYS.red, fontSize: 14, marginBottom: 10 }}>{err}</div>}
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginBottom: 8 }}>

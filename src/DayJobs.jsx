@@ -335,6 +335,7 @@ function JobRow({ job, first, ...p }) {
         <div style={{ fontSize: 15, fontWeight: 600, color: A.label, textDecoration: s.isCancelled ? 'line-through' : 'none', lineHeight: 1.3 }}>
           <Highlight text={job.customer} q={p.q} />
           {job._stop && <Capsule color={SYS.purple} size={10} title={`Stop ${job._stop.i} of ${job._stop.n} — same foreman, same shift — earliest start goes first`} style={{ marginLeft: 7 }}>{`Stop ${job._stop.i} of ${job._stop.n}`}</Capsule>}
+          {s.isNew && <Capsule color={SYS.green} size={10} title="Job # wasn’t on the day before — may need a new Teams chat" style={{ marginLeft: 7 }}>New</Capsule>}
           {s.isCosted && <Capsule color={SYS.green} size={10} title="Job costed" style={{ marginLeft: 7 }}>Job costed</Capsule>}
           {s.isCancelled && <Capsule color={SYS.red} size={10} title="Struck through in the log book. Left out of totals." style={{ marginLeft: 7 }}>Cancelled</Capsule>}
         </div>
@@ -378,6 +379,7 @@ function JobCell({ job, first, ...p }) {
           <span className="tnum" style={{ fontSize: 15, fontWeight: 600, color: !job.onsiteTime ? A.label3 : s.isOT ? SYS.yellow : A.label2 }}>{job.onsiteTime || 'TBD'}</span>
           {s.isOT && <Capsule color={SYS.yellow} size={10} title={`Overtime: starts before ${overtimeText().before}, or at ${overtimeText().from} or later`}>OT</Capsule>}
           {job._stop && <Capsule color={SYS.purple} size={10}>{`Stop ${job._stop.i} of ${job._stop.n}`}</Capsule>}
+          {s.isNew && <Capsule color={SYS.green} size={10}>New</Capsule>}
           {s.isCosted && <Capsule color={SYS.green} size={10}>Job costed</Capsule>}
           {s.isCancelled && <Capsule color={SYS.red} size={10}>Cancelled</Capsule>}
           <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>

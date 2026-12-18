@@ -26,6 +26,7 @@ function glossary() {
       { see: <span style={{ display: 'flex', gap: 4 }}><FolderIcon val="sm" /><FolderIcon val="sm-half" /></span>,
         name: `${F.initials} / ${F.initials} ½`, what: `${F.name} has made the job folder, or made part of it.`, k: 'folder done stephanie sm half' },
       { see: <Capsule color={SYS.yellow}>OT</Capsule>, name: 'Overtime', what: `Starts before ${overtimeText().before}, or at ${overtimeText().from} or later.`, k: 'ot overtime early late' },
+      { see: <Capsule color={SYS.green}>New</Capsule>, name: 'New', what: 'This job number wasn’t on the day before, so it may need a new Teams chat.', k: 'new job' },
       { see: <span style={{ display: 'flex', gap: 4 }}><Capsule color={SYS.blue}>Mike</Capsule><Capsule color={SYS.green}>Sam</Capsule></span>, name: 'Crew colors', what: 'Foremen use the color set in Company settings. Journeymen are always blue and apprentices (marked A on the roster) are always green.', k: 'color journeyman apprentice foreman blue green' },
       { see: <span style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 13 }}><Icon name="arrowRight" size={12} weight={2.6} color={SYS.green} />Name</span>,
         name: 'Moved', what: 'This person was on a different job the day before.', k: 'moved arrow crew change' },
