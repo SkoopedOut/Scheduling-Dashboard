@@ -40,6 +40,8 @@ export async function loadBootConfig(baseUrl = '/') {
 }
 
 // Color names a setting may use (mapped to theme colors in scheduleUtils)
+// Blue = journeyman and green = apprentice on the schedule, so foremen can't use them
+export const ROLE_COLORS = ['blue', 'green'];
 export const COLOR_NAMES = ['blue', 'orange', 'green', 'pink', 'purple', 'cyan', 'brown', 'mint', 'indigo', 'teal', 'red', 'yellow', 'gray'];
 
 export const SITE_DEFAULTS = {
@@ -58,13 +60,15 @@ export const SITE_DEFAULTS = {
   ],
   // Foremen in the order crews are listed, each with a color
   foremen: [
-    { name: 'Jeremy', color: 'blue' }, { name: 'Phil', color: 'orange' }, { name: 'Matt', color: 'green' },
+    { name: 'Jeremy', color: 'indigo' }, { name: 'Phil', color: 'orange' }, { name: 'Matt', color: 'teal' },
     { name: 'Kritter', color: 'pink' }, { name: 'Eddie', color: 'purple' }, { name: 'Craig', color: 'cyan' },
     { name: 'Ayotte', color: 'brown' }, { name: 'Brian', color: 'mint' },
   ],
   // Overtime: a start before `beforeHour`, or at/after `fromHour` (24-hour clock)
   overtime: { beforeHour: 6, fromHour: 14 },
 };
+
+export const FOREMAN_COLOR_NAMES = COLOR_NAMES.filter(c => !ROLE_COLORS.includes(c));
 
 const clone = o => JSON.parse(JSON.stringify(o));
 export const SITE = clone(SITE_DEFAULTS);
@@ -93,6 +97,12 @@ export function cleanSettings(raw) {
   const foremen = Array.isArray(r.foremen)
     ? r.foremen.filter(f => f && str(f.name, '')).map((f, i) => ({ name: str(f.name, ''), color: color(f.color, i) }))
     : clone(d.foremen);
+  // Older settings may still give a foreman blue or green: move them to a free color
+  const taken = new Set(foremen.map(f => f.color));
+  for (const f of foremen) if (ROLE_COLORS.includes(f.color)) {
+    f.color = FOREMAN_COLOR_NAMES.find(c => !taken.has(c)) || FOREMAN_COLOR_NAMES[0];
+    taken.add(f.color);
+  }
   const fo = r.folderOwner || {};
   const hour = (v, def) => (Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 24 ? Number(v) : def);
   return {

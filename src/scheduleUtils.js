@@ -27,7 +27,7 @@ function syncColors(){
 syncColors();
 onSettingsChange(syncColors);
 // Fallback palette so foremen who are renamed/added still get a stable color
-export const FOREMAN_PALETTE = [SYS.blue,SYS.orange,SYS.green,SYS.pink,SYS.purple,SYS.cyan,SYS.brown,SYS.mint,SYS.indigo,SYS.teal,SYS.red,SYS.yellow];
+export const FOREMAN_PALETTE = [SYS.orange,SYS.pink,SYS.purple,SYS.cyan,SYS.brown,SYS.mint,SYS.indigo,SYS.teal,SYS.red,SYS.yellow];
 export function foremanColor(name, idx){ return FOREMAN_COLORS[name] || FOREMAN_PALETTE[(idx>=0?idx:0)%FOREMAN_PALETTE.length]; }
 export const REFRESH_MS = 2 * 60 * 1000; // 2 minutes — cache-busting makes this safe now
 

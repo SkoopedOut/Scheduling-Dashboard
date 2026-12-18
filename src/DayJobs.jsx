@@ -14,7 +14,7 @@ import { HelpDot } from './ui/Tooltip.jsx';
 import { SITE, overtimeText } from './siteConfig.js';
 
 // ── Crew chips ───────────────────────────────────────────────
-export function CrewChips({ crew, isForeman, colorOf, multiCounts, hlPerson, togglePerson, movedCrew, q, size = 'md' }) {
+export function CrewChips({ crew, isForeman, colorOf, roleOf, multiCounts, hlPerson, togglePerson, movedCrew, q, size = 'md' }) {
   const fs = size === 'lg' ? 14 : 13;
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
@@ -28,13 +28,15 @@ export function CrewChips({ crew, isForeman, colorOf, multiCounts, hlPerson, tog
         const isHl = hlPerson === cn;
         const moved = movedCrew?.has(cn);
         const qHit = q && cn.toLowerCase().includes(q.toLowerCase());
-        const bg = isHl ? tint(SYS.cyan, 0.3) : isF ? tint(fc, 0.2) : moved ? tint(SYS.green, 0.16) : A.fill4;
-        const fg = isF ? fc : moved ? SYS.green : A.label;
+        const role = isF ? null : roleOf?.(cn);           // 'journeyman' | 'apprentice' | null
+        const rc = role === 'apprentice' ? SYS.green : role === 'journeyman' ? SYS.blue : null;
+        const bg = isHl ? tint(SYS.cyan, 0.3) : isF ? tint(fc, 0.2) : rc ? tint(rc, 0.16) : A.fill4;
+        const fg = isF ? fc : rc || A.label;
         const chip = (
-          <span title={[isF && 'Foreman', isDrv && 'Driving', moved && 'Moved from a different job the day before', mc && `On ${mc} jobs in the same time slot`].filter(Boolean).join(' · ') || undefined}
+          <span title={[isF && 'Foreman', role === 'journeyman' && 'Journeyman', role === 'apprentice' && 'Apprentice', isDrv && 'Driving', moved && 'Moved from a different job the day before', mc && `On ${mc} jobs in the same time slot`].filter(Boolean).join(' · ') || undefined}
             style={{
               display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 9px', borderRadius: 999, fontSize: fs,
-              background: bg, color: fg, fontWeight: isF ? 600 : moved ? 500 : 400, lineHeight: 1.25,
+              background: bg, color: fg, fontWeight: isF ? 600 : rc || moved ? 500 : 400, lineHeight: 1.25,
               boxShadow: mc ? `inset 0 0 0 1px ${tint(SYS.cyan, 0.75)}` : qHit ? `inset 0 0 0 1px ${tint(SYS.yellow, 0.7)}` : 'none',
             }}>
             {moved && <Icon name="arrowRight" size={11} weight={2.6} color={SYS.green} />}
@@ -150,6 +152,10 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
   const foremanKeys = Object.keys(dayData.crews || {});
   const foremanIdx = new Map(foremanKeys.map((f, i) => [f, i]));
   const isForeman = n => foremanIdx.has(n);
+  // Fixed colors by role: journeyman blue, apprentice (marked A on the roster) green
+  const roleByName = new Map();
+  for (const c of Object.values(dayData.crews || {})) for (const m of c.members || []) roleByName.set(canonicalName(m.name).toLowerCase(), m.qual === 'A' ? 'apprentice' : 'journeyman');
+  const roleOf = n => roleByName.get(String(n).toLowerCase()) || null;
   const colorOf = n => foremanColor(n, foremanIdx.has(n) ? foremanIdx.get(n) : -1);
   const togglePerson = n => setHlPerson(p => (p === n ? null : n));
   const multiJobs = getConflictsForDay(dayData);
@@ -180,7 +186,7 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
     { key: 'x', title: 'Cancelled', note: 'Struck through in the log book', jobs: cancelledJobs },
   ].filter(s => s.jobs.length);
 
-  const rowProps = { dayData, flashedJobs, newIds, movedCrew, multiCounts, hlPerson, togglePerson, isForeman, colorOf, q, onEditJob };
+  const rowProps = { dayData, flashedJobs, newIds, movedCrew, multiCounts, hlPerson, togglePerson, isForeman, colorOf, roleOf, q, onEditJob };
 
   return (
     <div>
@@ -265,15 +271,15 @@ const TH = { padding: '9px 10px', textAlign: 'left', fontSize: 12, fontWeight: 6
 function JobTable({ jobs, showHead, ...p }) {
   return (
     <div style={{ overflowX: 'auto' }}>
-      <table style={{ width: '100%', minWidth: 960, borderCollapse: 'collapse', tableLayout: 'fixed' }}>
+      <table style={{ width: '100%', minWidth: 900, borderCollapse: 'collapse', tableLayout: 'fixed' }}>
         <colgroup>
           <col style={{ width: 104 }} />
-          <col style={{ width: '27%' }} />
-          <col style={{ width: 92 }} />
+          <col style={{ width: '30%' }} />
+          <col style={{ width: 84 }} />
           <col style={{ width: 62 }} />
-          <col />
+          <col style={{ width: '22%' }} />
           <col style={{ width: 56 }} />
-          <col style={{ width: 104 }} />
+          <col style={{ width: 138 }} />
         </colgroup>
         {showHead && (
           <thead><tr>
@@ -281,7 +287,7 @@ function JobTable({ jobs, showHead, ...p }) {
             <th style={TH}>Job</th>
             <th style={TH}>Trucks<HelpDot tip="Which truck(s) go out on the job" /></th>
             <th style={{ ...TH, textAlign: 'center' }}>Men<HelpDot tip="Number of men from the log book. Drivers are counted apart, shown in purple underneath." /></th>
-            <th style={TH}>Crew<HelpDot tip={'Foreman listed first, in their crew color.\n→ green arrow = moved from another job\n×2 = on two jobs at the same time\nTruck icon = driving'} /></th>
+            <th style={TH}>Crew<HelpDot tip={'Foreman in their crew color, journeymen blue, apprentices green.\n→ green arrow = moved from another job\n×2 = on two jobs at the same time\nTruck icon = driving'} /></th>
             <th style={{ ...TH, textAlign: 'center' }}>PM<HelpDot tip="Project manager who called the job in" /></th>
             <th style={{ ...TH, paddingRight: 16 }}>Folder<HelpDot tip={`Job folder status. Needed = not made yet. ${SITE.folderOwner.initials} = made by ${SITE.folderOwner.short}.`} /></th>
           </tr></thead>

@@ -106,6 +106,7 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
   const [alsoDays, setAlsoDays] = useState([]);
   const [alsoDates, setAlsoDates] = useState([]); // ISO dates picked on the month calendar
   const [monthOpen, setMonthOpen] = useState(false);
+  const [moveDate, setMoveDate] = useState(''); // ISO date to move the job to (any week)
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -114,7 +115,7 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
     if (!open) return;
     setTab(initialTab);
     setForm(job ? formFromJob(job) : blankForm(week?.[dayName]));
-    setTargetDay(dayName); setAlsoDays([]); setAlsoDates([]); setMonthOpen(false); setErr(null); setConfirmDelete(false); setBusy(false);
+    setTargetDay(dayName); setAlsoDays([]); setAlsoDates([]); setMoveDate(''); setMonthOpen(false); setErr(null); setConfirmDelete(false); setBusy(false);
   }, [open, job?.id, dayName, initialTab]);
 
   const set = patch => setForm(f => ({ ...f, ...patch }));
@@ -130,6 +131,7 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
   async function save() {
     if (!form.customer.trim()) { setErr('Add a customer or job name.'); return; }
     if (!Number.isFinite(numVal) || numVal < 1) { setErr('Job # must be a number, 1 or higher.'); return; }
+    if (moveDate && canWriteDate && !canWriteDate(moveDate)) { setErr('That date is before the site schedule starts.'); return; }
     if (taken) { setErr(`#${numVal} on ${targetDay} is already ${taken.customer}. Pick another number.`); return; }
     const t = v => (String(v).trim() || null);
     const out = {
@@ -146,8 +148,14 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
     const weekDays = new Map(DAY_ORDER.map(d => [week?.[d]?.date, d]));
     const inWeek = alsoDates.filter(ds => weekDays.has(ds)).map(ds => weekDays.get(ds));
     const otherDates = alsoDates.filter(ds => !weekDays.has(ds));
-    const days = [...new Set([...alsoDays, ...inWeek])].filter(d => d !== targetDay);
-    const ok = await onSave(targetDay, out, { fromDay: job ? dayName : null, alsoDays: days, alsoDates: otherDates });
+    // A date typed in "Move to a date": same week → just move the day; another week → copy there, then remove here
+    let saveDay = targetDay, moveAway = false;
+    if (job && moveDate && moveDate !== week?.[dayName]?.date) {
+      if (weekDays.has(moveDate)) saveDay = weekDays.get(moveDate);
+      else { otherDates.push(moveDate); moveAway = true; }
+    }
+    const days = [...new Set([...alsoDays, ...inWeek])].filter(d => d !== saveDay);
+    const ok = await onSave(saveDay, out, { fromDay: job ? dayName : null, alsoDays: days, alsoDates: otherDates.sort(), moveAway });
     setBusy(false);
     if (ok) onClose();
   }
@@ -221,6 +229,16 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
           <Group style={{ background: A.cell2, padding: '12px 14px' }}>
             <div style={{ fontSize: 13, color: A.label2, marginBottom: 8 }}>{job ? 'Move this job to' : 'Schedule on'}</div>
             <DayChips value={[targetDay]} onToggle={d => { setTargetDay(d); setAlsoDays(a => a.filter(x => x !== d)); }} dateOf={dateOf} />
+            {job && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+                <label htmlFor="move-date" style={{ fontSize: 13, color: A.label2 }}>Or move to any date</label>
+                <input id="move-date" type="date" value={moveDate} onChange={e => setMoveDate(e.target.value)} className="ap-search ap-focus"
+                  style={{ ...fieldStyle, width: 160, height: 34 }} aria-label="Move this job to a date" />
+                {moveDate && <PlainButton onClick={() => setMoveDate('')} style={{ fontSize: 13, padding: '0 6px', display: 'inline' }}>Clear</PlainButton>}
+                {moveDate && canWriteDate && !canWriteDate(moveDate) && <span style={{ fontSize: 12, color: SYS.red }}>Before the site schedule starts</span>}
+              </div>
+            )}
+            {moveDate && <div style={{ fontSize: 12, color: A.label3, marginTop: 6 }}>Overrides the day chosen above. Saving moves the job to {new Date(moveDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}.</div>}
             <div style={{ fontSize: 13, color: A.label2, margin: '14px 0 8px' }}>Also copy to</div>
             <DayChips value={alsoDays} disabled={[targetDay]} onToggle={d => setAlsoDays(a => a.includes(d) ? a.filter(x => x !== d) : [...a, d])} dateOf={dateOf} />
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>

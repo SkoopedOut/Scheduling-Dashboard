@@ -12,7 +12,7 @@ import { A, tint, Icon, Capsule, Avatar, Group, SectionFooter, SearchField, Segm
 const ROLE_COLOR = {
   foreman: SYS.orange,
   'apprentice-1': SYS.green, 'apprentice-2': SYS.green, 'apprentice-3': SYS.green, 'apprentice-4': SYS.green,
-  journeyman: SYS.blue, laborer: SYS.blue,
+  journeyman: SYS.blue, laborer: SYS.purple,
 };
 
 function RoleTag({ role }) {
