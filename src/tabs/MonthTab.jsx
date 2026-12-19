@@ -4,6 +4,7 @@ import { menCount } from '../scheduleUtils.js';
 // compact summary of jobs / men / overtime in each day.
 import { useEffect, useState } from 'react';
 import { DAY_ORDER, SYS, isOvertimeStart, getSaturdayKey, isoDate, todayIso } from '../scheduleUtils.js';
+import { holidayOn } from '../holidays.js';
 import { DateJumpButton, SelectedDayCard } from '../ui/DateJump.jsx';
 import { A, tint, Icon, CircleButton, PlainButton, TintedButton, Spinner, SectionFooter } from '../ui/apple.jsx';
 
@@ -90,6 +91,9 @@ export default function MonthTab({ weeksCache, weekStatus, monthCursor, setMonth
                     fontSize: 14, fontWeight: isToday ? 700 : 500, background: isToday ? SYS.red : 'transparent',
                     color: isToday ? '#fff' : info ? A.label : A.label2 }}>{d}</span>
                 </span>
+                {holidayOn(ds) && (isMobile
+                  ? <span style={{ width: 5, height: 5, borderRadius: '50%', background: holidayOn(ds).union ? SYS.red : SYS.orange }} title={holidayOn(ds).label} />
+                  : <span title={holidayOn(ds).label} style={{ fontSize: 11, fontWeight: 600, color: holidayOn(ds).union ? SYS.red : SYS.orange, lineHeight: 1.2 }}>{holidayOn(ds).name}</span>)}
                 {info && info.jobs > 0 && (isMobile ? (
                   <>
                     <span className="tnum" style={{ fontSize: 12, fontWeight: 600 }}>{info.jobs}</span>

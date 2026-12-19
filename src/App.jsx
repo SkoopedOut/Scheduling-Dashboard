@@ -14,8 +14,9 @@ function PanelFallback(){
 import { fetchScheduleFromSharePoint } from './sharepoint.js';
 import { isStoreWeek, STORE_START_SAT, loadStoreWeek, saveStoreWeek, cloneWeek, composeWeek, emptyRoster, rosterFromWeek,
   loadRoster, saveRoster, createSeason, rebuildBackups, seasonSaturdays, listStoreWeeks, snapshotFile, dataPath, ROSTER_PATH, loadHistory, appendHistory, loadSettingsFile, saveSettingsFile } from './weekStore.js';
-import { upsertJob, deleteJob, setOut, setNotes, addCopies, datesByWeek } from './weekEdits.js';
+import { upsertJob, deleteJob, setOut, setNotes, addCopies, datesByWeek, applySeriesToWeek } from './weekEdits.js';
 import { EditBar, SeasonPanel, JobEditorSheet, RosterEditorSheet, OutSheet, NotesSheet } from './editing/WeekEditing.jsx';
+import { JobSeriesSheet } from './editing/JobSeriesSheet.jsx';
 import {
   DAY_ORDER, PM_COLORS, SYS, foremanColor, REFRESH_MS, getTodayDayName, formatDate, getWeekLabel, getSaturdayKey,
   satKeyToLabel, isStopLabel, isNonPerson, canonicalName, isOvertimeStart, prevWeekSatKey, hasTruck, todayIso, isoDate, splitCrew,
@@ -487,6 +488,33 @@ export default function App(){
     setSaveState({status:"copied",total:sats.length,failed,at:Date.now()});
     return !(moveAway&&failed.length);
   }
+  // Shift and/or mass edit the days of one job (see jobSeries.js). Every week
+  // involved is copied to Snapshots, then read fresh and written. Weeks that
+  // receive days are written first (they also drop the days leaving them);
+  // weeks that only lose days are written last, so a failure never loses a job.
+  async function applySeriesItems(items){
+    const roster=masterRef.current?.roster;
+    const sats=[...new Set(items.flatMap(i=>[i.fromSat,i.toSat]))].sort();
+    if(!sats.every(isStoreWeek)){setSaveState({status:"error",message:"One of those dates is outside the weeks the site can write to."});return false;}
+    const incoming=new Set(items.map(i=>i.toSat));
+    const order=[...sats.filter(s=>incoming.has(s)),...sats.filter(s=>!incoming.has(s))];
+    const failed=[];let done=0;
+    for(const sat of order){
+      setSaveState({status:"series",done,total:order.length});
+      try{
+        await snapshotFile(dataPath(sat));
+        const fresh=await loadStoreWeek(sat,roster);
+        const meta=fresh._meta||{};delete fresh._meta;
+        const remove=items.filter(i=>i.fromSat===sat).map(i=>({day:i.fromDay,id:i.id}));
+        const place=items.filter(i=>i.toSat===sat).map(i=>({day:i.toDay,job:i.job}));
+        const r=await editWeek(sat,w=>applySeriesToWeek(w,{remove,place}),{base:fresh,meta,quiet:true,historyExtra:{series:true}});
+        if(!r.ok){failed.push(`${satKeyToLabel(sat)}: ${r.error}`);break;}
+      }catch(e){failed.push(`${satKeyToLabel(sat)}: ${e.message}`);break;}
+      done++;
+    }
+    setSaveState({status:"seriesDone",total:order.length,done,failed,at:Date.now()});
+    return !failed.length;
+  }
   // Save the global roster, show it on every loaded week, then rewrite
   // the backup log books from this week on in the background.
   async function editRoster(roster){
@@ -745,6 +773,7 @@ export default function App(){
     saveState,
     onAddJob:()=>setEditing({kind:"job",day:selectedDay,job:null}),
     onEditJob:(job,tab)=>setEditing({kind:"job",day:selectedDay,job,tab:tab||"job"}),
+    onEditSeries:(job,day)=>setEditing({kind:"series",day:day||selectedDay,job}),
     onEditRoster:()=>setEditing({kind:"roster",day:selectedDay}),
     onEditOut:()=>setEditing({kind:"out",day:selectedDay}),
     onEditNotes:()=>setEditing({kind:"notes",day:selectedDay}),
@@ -881,8 +910,11 @@ export default function App(){
       {canEdit&&<>
         <JobEditorSheet open={editing?.kind==="job"} onClose={closeEditor} isMobile={isMobile} week={data} dayName={editing?.day||selectedDay} job={editing?.job||null} initialTab={editing?.tab||"job"}
           weeksCache={weeksCache} requestWeek={fetchWeek} canWriteDate={ds=>isStoreWeek(getSaturdayKey(new Date(ds+"T12:00:00")))}
-          onSave={saveJobWithCopies}
+          onSave={saveJobWithCopies} onOpenSeries={(job,day)=>setEditing({kind:"series",day,job})}
           onDelete={(day,id)=>editWeek(editSat,w=>deleteJob(w,day,id))}/>
+        <JobSeriesSheet open={editing?.kind==="series"} onClose={closeEditor} isMobile={isMobile} week={data} dayName={editing?.day||selectedDay} job={editing?.job||null}
+          weeksCache={weeksCache} weekStatus={weekStatus} requestWeek={fetchWeek} canWriteDate={ds=>isStoreWeek(getSaturdayKey(new Date(ds+"T12:00:00")))}
+          onApply={applySeriesItems}/>
         <RosterEditorSheet open={editing?.kind==="roster"} onClose={closeEditor} isMobile={isMobile} roster={master?.roster} onSave={editRoster} profiles={profiles}/>
         <OutSheet open={editing?.kind==="out"} onClose={closeEditor} isMobile={isMobile} roster={master?.roster} week={data} dayName={editing?.day||selectedDay}
           onSave={(out,also)=>editWeek(editSat,w=>setOut(w,editing.day,out,also))}/>

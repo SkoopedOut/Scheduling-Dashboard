@@ -4,7 +4,8 @@
 // the month-wide search and role boards.
 import { useEffect, useRef } from 'react';
 import { DAY_ORDER, SYS, todayIso } from './scheduleUtils.js';
-import { A, Icon, Segmented, SearchField, CircleButton, PlainButton, Spinner } from './ui/apple.jsx';
+import { A, Icon, Segmented, SearchField, CircleButton, PlainButton, Spinner, Capsule } from './ui/apple.jsx';
+import { holidayOn } from './holidays.js';
 import DayJobs from './DayJobs.jsx';
 import { EditBar } from './editing/WeekEditing.jsx';
 import MonthSearch from './MonthSearch.jsx';
@@ -127,6 +128,7 @@ export default function SchedulePage({
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
               <h2 style={{ margin: 0, fontSize: isMobile ? 24 : 28, fontWeight: 700, letterSpacing: '-0.02em' }}>{selectedDay}</h2>
               <span style={{ fontSize: isMobile ? 15 : 17, color: A.label2 }}>{new Date(cur.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</span>
+              {holidayOn(cur.date) && <Capsule color={holidayOn(cur.date).union ? SYS.red : SYS.orange} size={12} title={holidayOn(cur.date).union ? 'Union holiday: crews are normally off' : 'Holiday'}>{holidayOn(cur.date).label}</Capsule>}
             </div>
           )}
           {editor && <EditBar dayName={selectedDay} notes={cur?.notes} saveState={editor.saveState} isMobile={isMobile} outCount={(cur?.out || []).length}
