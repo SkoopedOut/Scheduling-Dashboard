@@ -12,6 +12,7 @@ import {
 } from '../scheduleUtils.js';
 import { nextFreeNum, numTakenBy, rosterToModel, modelToRoster, rosterPeople } from '../weekEdits.js';
 import { newId } from '../weekStore.js';
+import { holidayOn } from '../holidays.js';
 
 const lc = s => canonicalName(s).toLowerCase();
 const short = d => d.slice(0, 3);
@@ -43,6 +44,8 @@ export function SaveStatus({ state }) {
   if (state.status === 'rebuilt') return <span role="status" style={{ fontSize: 13, color: state.failed?.length ? SYS.orange : A.label2 }}>Roster saved for every week{state.total ? ` · ${state.total - (state.failed?.length || 0)} backup sheets updated` : ''}{state.failed?.length ? ` · ${state.failed.length} couldn’t be written (${state.failed[0]})` : ''}</span>;
   if (state.status === 'copying') return <span role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: A.label2 }}><Spinner size={13} />Saved · backing up and copying to other weeks {state.done}/{state.total}…</span>;
   if (state.status === 'copied') return <span role="status" style={{ fontSize: 13, color: state.failed?.length ? SYS.orange : A.label2 }}>Saved {time} · copied to {state.total - (state.failed?.length || 0)} other {state.total === 1 ? 'week' : 'weeks'}{state.failed?.length ? ` · ${state.failed.length} not copied (${state.failed[0]})` : ''}</span>;
+  if (state.status === 'series') return <span role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: A.label2 }}><Spinner size={13} />Backing up and updating weeks {state.done}/{state.total}…</span>;
+  if (state.status === 'seriesDone') return <span role="status" style={{ fontSize: 13, color: state.failed?.length ? SYS.orange : A.label2 }}>{state.failed?.length ? `Stopped after ${state.done} of ${state.total} weeks · ${state.failed[0]}. Each week was backed up first; use Changes to revert.` : `Saved ${time} · updated ${state.total} ${state.total === 1 ? 'week' : 'weeks'}, each backed up first`}</span>;
   if (state.status === 'saving') return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: A.label2 }}><Spinner size={13} />Saving…</span>;
   if (state.status === 'error') return <span role="alert" style={{ fontSize: 13, color: SYS.red }}>Not saved: {state.message}</span>;
   if (state.backup && !state.backup.ok) return <span role="status" style={{ fontSize: 13, color: SYS.orange }}>Saved {time}. Backup sheet not updated: {state.backup.error}</span>;
@@ -100,7 +103,7 @@ function R({ isMobile, ...props }) {
   return <FormRow {...props} stacked={isMobile ? props.stacked : false} labelWidth={isMobile ? undefined : 150} />;
 }
 
-export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDelete, isMobile, initialTab = 'job', weeksCache, requestWeek, canWriteDate }) {
+export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDelete, isMobile, initialTab = 'job', weeksCache, requestWeek, canWriteDate, onOpenSeries }) {
   const [form, setForm] = useState(() => (job ? formFromJob(job) : blankForm(week?.[dayName])));
   const [targetDay, setTargetDay] = useState(dayName);
   const [alsoDays, setAlsoDays] = useState([]);
@@ -227,6 +230,14 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
 
           <SectionHeader style={{ marginTop: 18 }}>Day</SectionHeader>
           <Group style={{ background: A.cell2, padding: '12px 14px' }}>
+            {job && onOpenSeries && (
+              <div style={{ marginBottom: 14, paddingBottom: 14, borderBottom: `0.5px solid ${A.sep}` }}>
+                <TintedButton onClick={() => onOpenSeries(job, dayName)} color={SYS.teal} style={{ fontSize: 14 }}>
+                  <Icon name="calendar" size={15} weight={2.2} />Shift or edit all days of this job…
+                </TintedButton>
+                <div style={{ fontSize: 12, color: A.label3, marginTop: 6 }}>Pushed back? Move every scheduled day of this job to a new start date at once, or change the start time and crew on all of them. Unsaved changes in this window are not kept.</div>
+              </div>
+            )}
             <div style={{ fontSize: 13, color: A.label2, marginBottom: 8 }}>{job ? 'Move this job to' : 'Schedule on'}</div>
             <DayChips value={[targetDay]} onToggle={d => { setTargetDay(d); setAlsoDays(a => a.filter(x => x !== d)); }} dateOf={dateOf} />
             {job && (
@@ -238,6 +249,7 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
                 {moveDate && canWriteDate && !canWriteDate(moveDate) && <span style={{ fontSize: 12, color: SYS.red }}>Before the site schedule starts</span>}
               </div>
             )}
+            {holidayOn(moveDate || dayData?.date) && <div style={{ fontSize: 13, color: holidayOn(moveDate || dayData?.date).union ? SYS.red : A.label2, marginTop: 8 }}>{holidayOn(moveDate || dayData?.date).label}</div>}
             {moveDate && <div style={{ fontSize: 12, color: A.label3, marginTop: 6 }}>Overrides the day chosen above. Saving moves the job to {new Date(moveDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}.</div>}
             <div style={{ fontSize: 13, color: A.label2, margin: '14px 0 8px' }}>Also copy to</div>
             <DayChips value={alsoDays} disabled={[targetDay]} onToggle={d => setAlsoDays(a => a.includes(d) ? a.filter(x => x !== d) : [...a, d])} dateOf={dateOf} />
@@ -374,7 +386,7 @@ function DayChips({ value, onToggle, disabled = [], dateOf }) {
 }
 
 // ── Crew picker: who's free on this day ──────────────────────
-function CrewPicker({ dayData, crew, setCrew, jobId, onsiteTime, poJob }) {
+export function CrewPicker({ dayData, crew, setCrew, jobId, onsiteTime, poJob }) {
   const [filter, setFilter] = useState('');
   const [freeOnly, setFreeOnly] = useState('all');
   const [custom, setCustom] = useState('');

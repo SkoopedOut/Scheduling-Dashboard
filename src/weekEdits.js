@@ -60,6 +60,22 @@ export function datesByWeek(dates, satKeyOf) {
   return out;
 }
 
+// Move several jobs of one job series in this week: take out `remove`
+// ([{ day, id }]) then place `place` ([{ day, job }]) keeping each job's id and
+// slot number where it is free. Throws if a job to remove isn't there any more.
+export function applySeriesToWeek(week, { remove = [], place = [] }) {
+  for (const r of remove) {
+    const list = week[r.day]?.jobs || [];
+    if (!list.some(j => j.id === r.id)) throw new Error('A job in this series was changed by someone else. Reopen it and try again.');
+  }
+  for (const r of remove) week[r.day].jobs = week[r.day].jobs.filter(j => j.id !== r.id);
+  for (const p of place) {
+    if (!week[p.day]) throw new Error(`No ${p.day} in this week.`);
+    placeJob(week[p.day], { ...p.job });
+  }
+  return week;
+}
+
 export function deleteJob(week, dayName, id) {
   if (week[dayName]) week[dayName].jobs = week[dayName].jobs.filter(j => j.id !== id);
   return week;
