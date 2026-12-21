@@ -5,7 +5,10 @@
 // weekend is also observed on the nearest weekday (Saturday -> Friday,
 // Sunday -> Monday). No imports, so any module can use it.
 //
-// To change which days count as union holidays, edit `union` below.
+// To add or remove a union holiday for a year, edit UNION_CALENDARS below:
+// one line per day, [date, name] (add true as a third item for "observed").
+// A year listed there uses ONLY that list (copied from the Local's printed
+// calendar). Years not listed fall back to the standard rules in definitions().
 
 const iso = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
@@ -37,12 +40,34 @@ function definitions(y) {
   ];
 }
 
+const UNION_CALENDARS = {
+  // Local 339 calendar 2027
+  2027: [
+    ['2027-01-01', 'New Year’s Day'],
+    ['2027-01-18', 'Martin Luther King Jr. Day'],
+    ['2027-02-15', 'Presidents’ Day'],
+    ['2027-04-19', 'Patriots’ Day'],
+    ['2027-05-31', 'Memorial Day'],
+    ['2027-07-05', 'Independence Day', true],
+    ['2027-09-06', 'Labor Day'],
+    ['2027-10-11', 'Columbus Day'],
+    ['2027-11-11', 'Veterans Day'],
+    ['2027-11-25', 'Thanksgiving'],
+    ['2027-12-25', 'Christmas Day'],
+  ],
+};
+
 const cache = new Map();
 // { 'YYYY-MM-DD': { name, union, observed } } for dates in year y (including
 // weekday observances of holidays from the neighbouring years)
 function yearMap(y) {
   if (cache.has(y)) return cache.get(y);
   const map = {};
+  if (UNION_CALENDARS[y]) {
+    for (const [date, name, observed] of UNION_CALENDARS[y]) map[date] = { name, union: true, observed: !!observed };
+    cache.set(y, map);
+    return map;
+  }
   for (const yy of [y - 1, y, y + 1]) {
     for (const h of definitions(yy)) {
       const dow = new Date(h.date + 'T12:00:00').getDay();
