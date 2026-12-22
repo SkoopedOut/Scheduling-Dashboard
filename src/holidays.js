@@ -5,10 +5,16 @@
 // weekend is also observed on the nearest weekday (Saturday -> Friday,
 // Sunday -> Monday). No imports, so any module can use it.
 //
-// To add or remove a union holiday for a year, edit UNION_CALENDARS below:
+// Holidays can also be edited in the app (Help → Company settings → Holidays)
+// and are saved in SharePoint. A year edited there replaces the built-in
+// list for that year; years never edited there use the lists below.
+//
+// To change the built-in list in code instead: add or remove a union holiday for a year, edit UNION_CALENDARS below:
 // one line per day, [date, name] (add true as a third item for "observed").
 // A year listed there uses ONLY that list (copied from the Local's printed
 // calendar). Years not listed fall back to the standard rules in definitions().
+
+import { SITE, onSettingsChange } from './siteConfig.js';
 
 const iso = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
@@ -62,10 +68,22 @@ const cache = new Map();
 // weekday observances of holidays from the neighbouring years)
 function yearMap(y) {
   if (cache.has(y)) return cache.get(y);
+  const saved = SITE.holidays && SITE.holidays[String(y)];
+  if (Array.isArray(saved)) {
+    const m = {};
+    for (const h of saved) m[h.date] = { name: h.name, union: !!h.union, observed: !!h.observed };
+    cache.set(y, m);
+    return m;
+  }
+  const map = builtinMap(y);
+  cache.set(y, map);
+  return map;
+}
+
+function builtinMap(y) {
   const map = {};
   if (UNION_CALENDARS[y]) {
     for (const [date, name, observed] of UNION_CALENDARS[y]) map[date] = { name, union: true, observed: !!observed };
-    cache.set(y, map);
     return map;
   }
   for (const yy of [y - 1, y, y + 1]) {
@@ -79,8 +97,16 @@ function yearMap(y) {
       if (!map[date] || (h.union && !map[date].union)) map[date] = { name: h.name, union: h.union, observed };
     }
   }
-  cache.set(y, map);
   return map;
+}
+
+onSettingsChange(() => cache.clear());
+
+// The built-in holidays for a year as a sorted list, used to start editing a year
+export function builtinHolidays(y) {
+  return Object.entries(builtinMap(Number(y)))
+    .map(([date, h]) => ({ date, name: h.name, union: h.union, observed: h.observed }))
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 function shift(isoDate, days) {

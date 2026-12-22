@@ -66,6 +66,9 @@ export const SITE_DEFAULTS = {
   ],
   // Overtime: a start before `beforeHour`, or at/after `fromHour` (24-hour clock)
   overtime: { beforeHour: 6, fromHour: 14 },
+  // Holidays edited in the app, by year: { '2027': [{ date, name, union, observed }] }.
+  // A year listed here replaces the built-in holidays for that year (see holidays.js).
+  holidays: {},
 };
 
 export const FOREMAN_COLOR_NAMES = COLOR_NAMES.filter(c => !ROLE_COLORS.includes(c));
@@ -105,7 +108,21 @@ export function cleanSettings(raw) {
   }
   const fo = r.folderOwner || {};
   const hour = (v, def) => (Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 24 ? Number(v) : def);
+  const holidays = {};
+  if (r.holidays && typeof r.holidays === 'object' && !Array.isArray(r.holidays)) {
+    for (const [y, list] of Object.entries(r.holidays)) {
+      if (!/^\d{4}$/.test(y) || !Array.isArray(list)) continue;
+      const seen = new Set(), out = [];
+      for (const h of list) {
+        if (!h || typeof h.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(h.date) || h.date.slice(0, 4) !== y || seen.has(h.date)) continue;
+        seen.add(h.date);
+        out.push({ date: h.date, name: str(h.name, 'Holiday'), union: h.union !== false, observed: !!h.observed });
+      }
+      holidays[y] = out.sort((a, b) => a.date.localeCompare(b.date));
+    }
+  }
   return {
+    holidays,
     company: str(r.company, d.company),
     team: str(r.team, d.team),
     emailDomain: str(r.emailDomain, d.emailDomain).replace(/^@/, ''),
