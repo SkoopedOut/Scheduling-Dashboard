@@ -13,6 +13,7 @@ import {
 import { nextFreeNum, numTakenBy, rosterToModel, modelToRoster, rosterPeople } from '../weekEdits.js';
 import { newId } from '../weekStore.js';
 import { holidayOn } from '../holidays.js';
+import { datesWithoutFolder } from '../jobSeries.js';
 
 const lc = s => canonicalName(s).toLowerCase();
 const short = d => d.slice(0, 3);
@@ -158,7 +159,13 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
       else { otherDates.push(moveDate); moveAway = true; }
     }
     const days = [...new Set([...alsoDays, ...inWeek])].filter(d => d !== saveDay);
-    const ok = await onSave(saveDay, out, { fromDay: job ? dayName : null, alsoDays: days, alsoDates: otherDates.sort(), moveAway });
+    // A folder marked Needed goes on the first day and on days that restart after a break, not every copy
+    let noFolderDates = [];
+    if (out.jobFolder === 'y') {
+      const dates = [week?.[saveDay]?.date, ...days.map(d => week?.[d]?.date), ...otherDates].filter(Boolean);
+      noFolderDates = datesWithoutFolder(dates);
+    }
+    const ok = await onSave(saveDay, out, { fromDay: job ? dayName : null, alsoDays: days, alsoDates: otherDates.sort(), moveAway, noFolderDates });
     setBusy(false);
     if (ok) onClose();
   }

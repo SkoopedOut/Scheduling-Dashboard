@@ -19,6 +19,20 @@ export const isWeekend = iso => { const w = dowOf(iso); return w === 0 || w === 
 export const isWorkday = iso => !isWeekend(iso) && !isUnionHoliday(iso);
 export const daysBetween = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
 
+// Which dates of a multi-day job need the job folder: the first day, and any day
+// that restarts after a break (a normal workday with nobody scheduled). Weekends
+// and union holidays are not breaks. Returns the dates that should NOT get it.
+export function datesWithoutFolder(dates) {
+  const sorted = [...new Set(dates)].sort();
+  const none = [];
+  for (let i = 1; i < sorted.length; i++) {
+    let broke = false;
+    for (let d = addDays(sorted[i - 1], 1); d < sorted[i]; d = addDays(d, 1)) if (isWorkday(d)) { broke = true; break; }
+    if (!broke) none.push(sorted[i]);
+  }
+  return none;
+}
+
 export function nextWorkday(iso) { let d = iso; while (!isWorkday(d)) d = addDays(d, 1); return d; }
 // k workdays after a workday
 export function addWorkdays(iso, k) {

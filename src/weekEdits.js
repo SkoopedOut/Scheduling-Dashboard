@@ -16,6 +16,12 @@ export function numTakenBy(dayData, num, exceptId = null) {
 
 function sortJobs(day) { day.jobs.sort((a, b) => (a.num ?? 999) - (b.num ?? 999)); }
 
+// Later days of a multi-day job don't need the folder again
+function noFolder(day, job, noFolderDates) {
+  if (job.jobFolder === 'y' && noFolderDates.includes(day.date)) return { ...job, jobFolder: null };
+  return job;
+}
+
 function placeJob(day, job) {
   if (!job.num || numTakenBy(day, job.num, job.id)) job.num = nextFreeNum(day, job.id);
   const i = day.jobs.findIndex(j => j.id === job.id);
@@ -25,25 +31,26 @@ function placeJob(day, job) {
 
 // Save a job on `dayName` (moving it there from `fromDay` if different),
 // and copy it onto `alsoDays` as separate jobs.
-export function upsertJob(week, dayName, job, { fromDay = null, alsoDays = [] } = {}) {
+export function upsertJob(week, dayName, job, { fromDay = null, alsoDays = [], noFolderDates = [] } = {}) {
   const j = { ...job, id: job.id || newId() };
   if (fromDay && fromDay !== dayName && week[fromDay]) {
     week[fromDay].jobs = week[fromDay].jobs.filter(x => x.id !== j.id);
   }
-  placeJob(week[dayName], j);
+  const sourceJob = j;
+  placeJob(week[dayName], noFolder(week[dayName], { ...j }, noFolderDates));
   for (const d of alsoDays) {
     if (d === dayName || !week[d]) continue;
-    placeJob(week[d], { ...j, id: newId() });
+    placeJob(week[d], noFolder(week[d], { ...sourceJob, id: newId() }, noFolderDates));
   }
   return week;
 }
 
 // Copy a job onto days of another week (month-wide add). Each copy is
 // its own job with a new id; a taken slot number moves to the next free one.
-export function addCopies(week, job, dayNames) {
+export function addCopies(week, job, dayNames, noFolderDates = []) {
   for (const d of dayNames) {
     if (!week[d]) continue;
-    placeJob(week[d], { ...job, id: newId() });
+    placeJob(week[d], noFolder(week[d], { ...job, id: newId() }, noFolderDates));
   }
   return week;
 }
