@@ -459,6 +459,7 @@ export default function App(){
   // before it is changed; a week whose backup copy fails is left alone.
   async function saveJobWithCopies(day,job,opts){
     const {alsoDates=[],moveAway=false,...rest}=opts||{};
+    const noFolderDates=rest.noFolderDates||[];
     // Moving to another week: copy there first, remove the original only if every copy landed
     if(moveAway&&!Object.keys(datesByWeek(alsoDates,ds=>getSaturdayKey(new Date(ds+"T12:00:00")))).every(k=>isStoreWeek(k)&&k!==editSatRef.current)){
       setSaveState({status:"error",message:"That date is outside the weeks the site can write to."});return false;
@@ -476,7 +477,7 @@ export default function App(){
         await snapshotFile(dataPath(sat));
         const fresh=await loadStoreWeek(sat,roster);
         const meta=fresh._meta||{};delete fresh._meta;
-        const r=await editWeek(sat,w=>addCopies(w,copy,groups[sat]),{base:fresh,meta,quiet:true});
+        const r=await editWeek(sat,w=>addCopies(w,copy,groups[sat],noFolderDates),{base:fresh,meta,quiet:true});
         if(!r.ok) failed.push(`${satKeyToLabel(sat)}: ${r.error}`);
       }catch(e){ failed.push(`${satKeyToLabel(sat)}: ${e.message}`); }
       done++;
