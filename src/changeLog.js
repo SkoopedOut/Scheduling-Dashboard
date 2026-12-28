@@ -17,6 +17,7 @@ export function diffJobFields(oj, nj) {
   if ((oj.calledIn || "") !== (nj.calledIn || "")) parts.push(`PM ${oj.calledIn || "–"} → ${nj.calledIn || "–"}`);
   if ((oj.jobFolder || "") !== (nj.jobFolder || "")) parts.push(`Folder → ${(nj.jobFolder || "–").toUpperCase()}`);
   if ((oj.poJob || "") !== (nj.poJob || "")) parts.push(`PO → ${nj.poJob || "–"}`);
+  if (!!oj.crewTold !== !!nj.crewTold) parts.push(nj.crewTold ? "Guys know ✓" : "Guys know unticked");
   if (!!oj.costed !== !!nj.costed) parts.push(nj.costed ? "Marked job costed" : "No longer costed");
   if ((oj.notes || "") !== (nj.notes || "")) parts.push("Scope of work edited");
   if ((oj.internalNotes || "") !== (nj.internalNotes || "")) parts.push("Office notes edited");

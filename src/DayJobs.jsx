@@ -75,6 +75,10 @@ export function CrewAndDrivers({ crew, size = 'md', ...p }) {
   );
 }
 
+function GuysKnow() {
+  return <span title="Guys know" aria-label="Guys know" style={{ display: 'inline-flex', marginTop: 4 }}><Icon name="checkmark" size={15} weight={2.8} color={SYS.green} /></span>;
+}
+
 // Colored rounded-square icon like a Settings row
 function RowIcon({ name, color }) {
   return <span style={{ width: 28, height: 28, borderRadius: 7, background: color, color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Icon name={name} size={17} weight={2.2} /></span>;
@@ -377,7 +381,7 @@ function JobRow({ job, first, ...p }) {
           ? <span style={{ fontSize: 13, color: SYS.orange }}>No crew assigned</span>
           : <CrewAndDrivers crew={job.crew} {...p} />}
       </td>
-      <td style={{ ...td, textAlign: 'center' }}><PMBadge initials={job.calledIn} /></td>
+      <td style={{ ...td, textAlign: 'center' }}><PMBadge initials={job.calledIn} />{job.crewTold && <div><GuysKnow /></div>}</td>
       <td style={{ ...td, paddingRight: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
           <FolderIcon val={job.jobFolder} />
@@ -408,6 +412,7 @@ function JobCell({ job, first, ...p }) {
           <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
             {(job.jobFolder || '') !== '' && (job.jobFolder || '') !== 'n' && <FolderIcon val={job.jobFolder} />}
             <PMBadge initials={job.calledIn} size="sm" />
+            {job.crewTold && <GuysKnow />}
             {p.onEditJob && <EditButton onClick={() => p.onEditJob(job)} label={`Edit #${job.num} ${job.customer}`} />}
           </span>
         </div>

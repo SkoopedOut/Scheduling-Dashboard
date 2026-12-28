@@ -490,6 +490,8 @@ function parseDaySheet(sheet, dayName, styleSheet) {
       crew,
       calledIn: calledIn != null ? String(calledIn).trim() : null,
       jobFolder,
+      // "x" under the PM's initials: the guys have been told
+      crewTold: /(^|,)x(,|$)/i.test(blockText(sheet, 'M', row + 1, crewEnd, ',') || ''),
       trash: blockText(sheet, 'O', row, crewEnd, ' '),
       driverReturn: blockText(sheet, 'P', row, crewEnd, ' '),
       cancelled: jobRowCancelled(styleSheet, row),

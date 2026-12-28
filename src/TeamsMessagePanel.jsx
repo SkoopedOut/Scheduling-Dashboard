@@ -16,7 +16,7 @@ function Toggle({ checked, onChange, children, first }) {
   );
 }
 
-export default function TeamsMessagePanel({ weekData, selectedDay, profiles, weekLabel, onClose }) {
+export default function TeamsMessagePanel({ weekData, selectedDay, profiles, weekLabel, onClose, onSent }) {
   const [scope, setScope] = useState('day');
   const [day, setDay] = useState(selectedDay || 'Monday');
   const [foreman, setForeman] = useState('');
@@ -72,7 +72,14 @@ export default function TeamsMessagePanel({ weekData, selectedDay, profiles, wee
       const noteParts = [`Sent to ${res.memberCount} ${res.memberCount === 1 ? 'person' : 'people'}${res.oneOnOne ? ' (one-on-one chat)' : ''}`];
       if (res.unresolved?.length) noteParts.push(`couldn't reach: ${res.unresolved.map(u => u.name).join(', ')}`);
       if (res.missing?.length) noteParts.push(`no email: ${res.missing.map(m => m.name).join(', ')}`);
-      setSendState(s => ({ ...s, [key]: { status: 'sent', note: noteParts.join(' · '), url: res.webUrl } }));
+      // Tick "Guys know" only when the whole crew got it
+      const reachedAll = !res.unresolved?.length && !res.missing?.length;
+      const sent = note => setSendState(s => ({ ...s, [key]: { status: 'sent', note: [...noteParts, note].filter(Boolean).join(' · '), url: res.webUrl } }));
+      sent();
+      if (onSent && job.id) {
+        if (!reachedAll) sent('“Guys know” not ticked, since not everyone got it');
+        else sent(await onSent(day, job.id) ? '“Guys know” ticked' : '“Guys know” couldn’t be saved, tick it on the job');
+      }
     } catch (e) {
       setSendState(s => ({ ...s, [key]: { status: 'error', note: e.message } }));
     }

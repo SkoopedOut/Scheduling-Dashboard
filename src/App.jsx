@@ -502,6 +502,20 @@ export default function App(){
     }
     return false;
   }
+  // After a Teams send: tick "Guys know" on that job. One at a time, each
+  // on a fresh copy of the week, so quick sends don't collide.
+  const tellQueue=useRef(Promise.resolve());
+  function markCrewTold(satKey,day,jobId){
+    const next=tellQueue.current.then(async()=>{
+      const m=await ensureMaster();
+      const fresh=await loadStoreWeek(satKey,m.roster);
+      const meta=fresh._meta||{};delete fresh._meta;
+      const r=await editWeek(satKey,w=>{ const j=w[day]?.jobs.find(x=>x.id===jobId); if(j) j.crewTold=true; return w; },{base:fresh,meta,quiet:true});
+      return r.ok;
+    }).catch(e=>{ console.warn("Couldn't tick Guys know",e); return false; });
+    tellQueue.current=next;
+    return next;
+  }
   // Save a job, then copy it onto dates in other weeks (month-wide add).
   // Each other week is read fresh from SharePoint and copied to Snapshots
   // before it is changed; a week whose backup copy fails is left alone.
@@ -943,7 +957,7 @@ export default function App(){
                   <ProfilesPanel weekData={data} onStoreChange={setProfiles} siteRoster={master?.exists?master.roster:null} loadSiteRoster={loadSiteRoster} onSaveRoster={editRoster}/>
                 </Suspense>}
                 {activeTab==="send"&&<Suspense fallback={<PanelFallback/>}>
-                  <TeamsMessagePanel weekData={data} selectedDay={selectedDay} profiles={profiles} weekLabel={getWeekLabel(data)}/>
+                  <TeamsMessagePanel onSent={isStoreWeek(currentWeekSat)?(day,id)=>markCrewTold(currentWeekSat,day,id):null} weekData={data} selectedDay={selectedDay} profiles={profiles} weekLabel={getWeekLabel(data)}/>
                 </Suspense>}
               </>
         }

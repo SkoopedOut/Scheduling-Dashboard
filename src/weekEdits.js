@@ -40,7 +40,7 @@ export function upsertJob(week, dayName, job, { fromDay = null, alsoDays = [], n
   placeJob(week[dayName], noFolder(week[dayName], { ...j }, noFolderDates));
   for (const d of alsoDays) {
     if (d === dayName || !week[d]) continue;
-    placeJob(week[d], noFolder(week[d], { ...sourceJob, id: newId() }, noFolderDates));
+    placeJob(week[d], noFolder(week[d], { ...sourceJob, id: newId(), crewTold: false }, noFolderDates));
   }
   return week;
 }
@@ -50,7 +50,7 @@ export function upsertJob(week, dayName, job, { fromDay = null, alsoDays = [], n
 export function addCopies(week, job, dayNames, noFolderDates = []) {
   for (const d of dayNames) {
     if (!week[d]) continue;
-    placeJob(week[d], noFolder(week[d], { ...job, id: newId() }, noFolderDates));
+    placeJob(week[d], noFolder(week[d], { ...job, id: newId(), crewTold: false }, noFolderDates));
   }
   return week;
 }

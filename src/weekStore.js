@@ -23,6 +23,7 @@ import ExcelJS from 'exceljs';
 import { BOOT } from './siteConfig.js';
 import { getToken, getTokenForScopes } from './auth.js';
 import { getWeekFileInfo } from './sharepoint.js';
+import { updateOpenWorkbook } from './liveExcel.js';
 
 export const STORE_START_SAT = '2027-01-02';
 export const DATA_FOLDER = 'Schedule/Site Data';
@@ -73,6 +74,7 @@ function cleanJob(j) {
     calledIn: j.calledIn ?? null,
     jobFolder: j.jobFolder ?? null,
     costed: !!j.costed,
+    crewTold: !!j.crewTold,
     cancelled: !!j.cancelled,
     trash: j.trash ?? null,
     driverReturn: j.driverReturn ?? null,
@@ -248,7 +250,7 @@ async function putFile(token, driveId, path, body, contentType, { eTag = null, e
   else if (guard && !exists) q = '?@microsoft.graph.conflictBehavior=fail';
   const res = await fetch(`${GRAPH_BASE}/drives/${driveId}/root:/${encodePath(path)}:/content${q}`, { method: 'PUT', headers, body });
   if (res.status === 412 || res.status === 409) { const e = new Error('Someone else saved this a moment ago.'); e.conflict = true; throw e; }
-  if (res.status === 423) throw new Error('the file is open in Excel — close it and save again');
+  if (res.status === 423) { const e = new Error('the file is open in Excel — close it and save again'); e.locked = true; throw e; }
   if (res.status === 403) throw new Error('SharePoint refused the save (403). You need Edit rights on the Schedule folder.');
   if (!res.ok) throw new Error(`save failed (${res.status})`);
   return res.json();
@@ -337,7 +339,15 @@ async function writeBackup(token, driveId, satKey, composed, savedAt, savedBy) {
   const bPath = backupPath(satKey);
   try {
     const buf = await buildBackupWorkbook(satKey, composed, { savedAt, savedBy });
-    await putFile(token, driveId, bPath, buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { guard: false });
+    try {
+      await putFile(token, driveId, bPath, buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { guard: false });
+    } catch (e) {
+      if (!e.locked) throw e;
+      // Someone has it open: edit the cells in place instead
+      const res = await fetch(`${GRAPH_BASE}/drives/${driveId}/root:/${encodePath(bPath)}?select=id&_cb=${Date.now()}`, { headers: { Authorization: `Bearer ${token}`, ...noCache } });
+      if (!res.ok) throw e;
+      await updateOpenWorkbook(token, driveId, (await res.json()).id, buf);
+    }
     return { ok: true, path: bPath };
   } catch (e) {
     return { ok: false, path: bPath, error: e.message || String(e) };
@@ -683,6 +693,7 @@ function writeDaySheet(ws, d) {
       const [top, below] = folderCells(j.jobFolder);
       if (top) set(`N${row}`, top, {}, { alignment: { horizontal: 'center' } });
       if (below) set(`N${row + 1}`, below, { bold: true }, { alignment: { horizontal: 'center' } });
+      if (j.crewTold) set(`M${row + 1}`, 'x', {}, { alignment: { horizontal: 'center', vertical: 'middle' } });
       if (j.trash) set(`O${row}`, j.trash, {}, wrapMid);
       if (j.driverReturn) set(`P${row}`, j.driverReturn, {}, wrapMid);
     }
