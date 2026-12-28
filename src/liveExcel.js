@@ -58,7 +58,7 @@ export function sheetOps(before, values, after) {
   for (const m of newMerges) if (!oldMerges.has(m)) ops.merge.push({ method: 'POST', address: m, action: '/merge', body: { across: false } });
 
   const rows = Math.max(after.rowCount, before?.rowCount || 0, values.length);
-  const changed = [];
+  const changed = [], changedRows = new Set();
   for (let r = 1; r <= rows; r++) {
     for (let c = 1; c <= MAX_COL; c++) {
       const address = `${colName(c)}${r}`;
@@ -68,30 +68,37 @@ export function sheetOps(before, values, after) {
       // Newly struck: mark it the only way the workbook API can
       const marked = a.strike && !b.strike;
       const value = marked && c === 2 && want !== '' ? `CANCELLED: ${want}` : want;
-      if (String(value) !== String(values[r - 1]?.[c - 1] ?? '')) changed.push({ row: r, col: c, value });
+      const rewritten = String(value) !== String(values[r - 1]?.[c - 1] ?? '');
+      if (rewritten) { changed.push({ row: r, col: c, value }); changedRows.add(r); }
 
+      // Each format change is a call of its own, and Excel re-saves styles in
+      // its own way, so only touch cells whose content actually changed.
       if (isFollower(next)) continue; // merged cells take the first cell's format
-      const patch = (action, body) => ops.style.push({ method: 'PATCH', address, action, body });
       const unstruck = b.strike && !a.strike; // formats have to be cleared to remove it
+      const restyle = unstruck || marked || (rewritten && value !== '');
+      const patch = (action, body) => ops.style.push({ method: 'PATCH', address, action, body });
       if (unstruck) ops.style.push({ method: 'POST', address, action: '/clear', body: { applyTo: 'Formats' } });
-      const font = {};
-      if (unstruck || a.bold !== b.bold) font.bold = a.bold;
-      const color = marked ? RED : a.color;
-      if (unstruck || (color !== b.color && !(a.strike && b.strike))) font.color = hex(color);
-      const empty = want === '' && String(values[r - 1]?.[c - 1] ?? '') === ''; // font can't be seen
-      if (Object.keys(font).length && !empty) patch('/format/font', font);
-      if (a.fill !== b.fill || (unstruck && a.fill)) {
+      if (restyle) {
+        const font = {};
+        if (unstruck || a.bold !== b.bold) font.bold = a.bold;
+        const color = marked ? RED : a.color;
+        if (unstruck || color !== b.color) font.color = hex(color);
+        if (Object.keys(font).length) patch('/format/font', font);
+        if ((unstruck || a.align !== b.align) && a.align !== '||0') {
+          const [h, v, wrap] = a.align.split('|');
+          const cap = t => (t === 'middle' ? 'Center' : t[0].toUpperCase() + t.slice(1));
+          patch('/format', { ...(h && { horizontalAlignment: cap(h) }), ...(v && { verticalAlignment: cap(v) }), wrapText: wrap === '1' });
+        }
+      }
+      // The only fill is the job number's colour (green once costed)
+      if (c === 1 && (a.fill !== b.fill || (unstruck && a.fill))) {
         if (a.fill) patch('/format/fill', { color: hex(a.fill) });
         else ops.style.push({ method: 'POST', address, action: '/format/fill/clear' });
       }
-      if ((unstruck || a.align !== b.align) && a.align !== '||0') {
-        const [h, v, wrap] = a.align.split('|');
-        const cap = s => (s === 'middle' ? 'Center' : s[0].toUpperCase() + s.slice(1));
-        patch('/format', { ...(h && { horizontalAlignment: cap(h) }), ...(v && { verticalAlignment: cap(v) }), wrapText: wrap === '1' });
-      }
     }
     const height = after.getRow(r).height;
-    if (height && height !== before?.getRow(r).height) ops.style.push({ method: 'PATCH', address: `A${r}`, action: '/format', body: { rowHeight: height } });
+    // Only grow rows that got new text; Excel rounds the heights it saves
+    if (height && changedRows.has(r) && Math.abs(height - (before?.getRow(r).height || 15)) > 1) ops.style.push({ method: 'PATCH', address: `A${r}`, action: '/format', body: { rowHeight: height } });
   }
   ops.write = runs(changed).map(run => ({
     method: 'PATCH', action: '', address: `${colName(run.start)}${run.row}:${colName(run.end)}${run.row}`,

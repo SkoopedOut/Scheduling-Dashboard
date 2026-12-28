@@ -356,6 +356,7 @@ async function writeBackup(token, driveId, satKey, composed, savedAt, savedBy) {
 
 // One backup write per week at a time, so an older copy can't land last
 const backupQueue = new Map();
+const latestSave = new Map();
 function inTurn(satKey, fn) {
   const next = (backupQueue.get(satKey) || Promise.resolve()).catch(() => {}).then(fn);
   backupQueue.set(satKey, next);
@@ -391,7 +392,8 @@ export async function backupIsBehind(satKey) {
 }
 
 // Writes the week's JSON (guarded against overwriting someone else's
-// save), then its backup log book. A failed backup does not undo the save.
+// save). The backup log book is written afterwards: `backup` is a promise,
+// so saving never waits on Excel. A failed backup does not undo the save.
 export async function saveStoreWeek(satKey, week, { eTag = null, exists = false, savedBy = '', roster } = {}) {
   const token = await writeToken();
   const driveId = await resolveDrive(token);
@@ -400,7 +402,11 @@ export async function saveStoreWeek(satKey, week, { eTag = null, exists = false,
   const payload = weekPayload(satKey, week, savedAt, savedBy);
   const saved = await putFile(token, driveId, dataPath(satKey), JSON.stringify(payload, null, 2), 'application/json', { eTag, exists });
   const composed = composeWeek(satKey, roster, payload.days);
-  const backup = await inTurn(satKey, () => writeBackup(token, driveId, satKey, composed, savedAt, savedBy));
+  // Only the newest save of a week needs writing
+  latestSave.set(satKey, savedAt);
+  const backup = inTurn(satKey, () => latestSave.get(satKey) !== savedAt
+    ? { ok: true, superseded: true }
+    : writeBackup(token, driveId, satKey, composed, savedAt, savedBy));
   composed._meta = {
     source: 'site', exists: true, path: dataPath(satKey), satKey,
     eTag: saved.eTag || null, fileName: `Site data · ${saved.name || satKey + '.json'}`,
@@ -515,7 +521,8 @@ export async function createSeason(year, roster, { onProgress = () => {} } = {})
   onProgress({ done, total: todo.length });
   await inBatches(todo, 3, async sat => {
     try {
-      const { backup } = await saveStoreWeek(sat, composeWeek(sat, roster), { exists: false, roster });
+      const saved = await saveStoreWeek(sat, composeWeek(sat, roster), { exists: false, roster });
+      const backup = await saved.backup;
       if (!backup.ok) behind.push({ satKey: sat, error: backup.error });
     }
     catch (e) { if (!e.conflict) failed.push(`${sat}: ${e.message}`); }

@@ -69,7 +69,7 @@ export function SaveStatus({ state }) {
   if (state.status === 'saving') return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: A.label2 }}><Spinner size={13} />Saving…</span>;
   if (state.status === 'error') return <span role="alert" style={{ fontSize: 13, color: SYS.red }}>Not saved: {state.message}</span>;
   if (state.backup && !state.backup.ok) return <span role="status" style={{ fontSize: 13, color: SYS.orange }}>Saved {time}. Backup sheet not updated: {state.backup.error}</span>;
-  return <span role="status" style={{ fontSize: 13, color: A.label2, display: 'inline-flex', alignItems: 'center', gap: 5 }}><Icon name="checkmark" size={13} weight={2.6} color={SYS.green} />Saved {time} · backup sheet updated</span>;
+  return <span role="status" style={{ fontSize: 13, color: A.label2, display: 'inline-flex', alignItems: 'center', gap: 5 }}><Icon name="checkmark" size={13} weight={2.6} color={SYS.green} />Saved {time} · {state.backup ? 'backup sheet updated' : 'updating backup sheet…'}</span>;
 }
 
 // ── Season panel (Month tab): create every week of a year ────
