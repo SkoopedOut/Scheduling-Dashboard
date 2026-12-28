@@ -38,6 +38,25 @@ export function EditBar({ dayName, onAddJob, onEditRoster, onEditOut, onEditNote
   );
 }
 
+// Stays up until every backup Excel matches what's on the site
+export function BackupBanner({ stale, onRetry, busy, labelOf }) {
+  const keys = Object.keys(stale).sort();
+  if (!keys.length) return null;
+  const why = stale[keys[0]];
+  return (
+    <div role="alert" className="glass" style={{ marginBottom: 16, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', boxShadow: `inset 0 0 0 1px ${SYS.orange}` }}>
+      <Icon name="warning" size={20} color={SYS.orange} />
+      <div style={{ flex: 1, minWidth: 220 }}>
+        <div style={{ fontSize: 15, fontWeight: 600 }}>The backup Excel is missing changes</div>
+        <div style={{ fontSize: 13, color: A.label2, marginTop: 2, lineHeight: 1.45 }}>
+          {keys.map(labelOf).join(', ')}: {why}. Your changes are saved on the site.
+        </div>
+      </div>
+      <FilledButton onClick={onRetry} disabled={busy}>{busy ? <><Spinner size={14} color="#fff" />Updating…</> : 'Update Excel now'}</FilledButton>
+    </div>
+  );
+}
+
 export function SaveStatus({ state }) {
   if (!state) return null;
   const time = state.at ? new Date(state.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
@@ -88,13 +107,13 @@ const FOLDER_OPTS = [
 ];
 
 function blankForm(dayData) {
-  return { id: null, num: String(nextFreeNum(dayData)), customer: '', poJob: '', location: '', onsiteTime: '', trucks: '', numMen: '', crew: [], calledIn: '', jobFolder: '', costed: false, cancelled: false, trash: '', driverReturn: '', notes: '', internalNotes: '' };
+  return { id: null, num: String(nextFreeNum(dayData)), customer: '', poJob: '', location: '', onsiteTime: '', trucks: '', numMen: '', crew: [], calledIn: '', jobFolder: '', costed: false, crewTold: false, cancelled: false, trash: '', driverReturn: '', notes: '', internalNotes: '' };
 }
 function formFromJob(job) {
   const s = v => (v == null ? '' : String(v));
   return { id: job.id, num: s(job.num), customer: s(job.customer), poJob: s(job.poJob), location: s(job.location), onsiteTime: s(job.onsiteTime),
     trucks: s(job.trucks), numMen: s(job.numMen), crew: [...(job.crew || [])], calledIn: s(job.calledIn), jobFolder: s(job.jobFolder),
-    costed: !!job.costed, cancelled: !!job.cancelled, trash: s(job.trash), driverReturn: s(job.driverReturn), notes: s(job.notes), internalNotes: s(job.internalNotes) };
+    costed: !!job.costed, crewTold: !!job.crewTold, cancelled: !!job.cancelled, trash: s(job.trash), driverReturn: s(job.driverReturn), notes: s(job.notes), internalNotes: s(job.internalNotes) };
 }
 
 // Defined at module level on purpose: a component created inside the editor
@@ -144,7 +163,7 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
       customer: form.customer.trim(),
       poJob: t(form.poJob), location: t(form.location), onsiteTime: t(form.onsiteTime), trucks: t(form.trucks),
       numMen: form.numMen.trim() === '' ? persons : (/^\d+$/.test(form.numMen.trim()) ? parseInt(form.numMen, 10) : form.numMen.trim()),
-      crew: form.crew, calledIn: t(form.calledIn), jobFolder: form.jobFolder || null, costed: form.costed, cancelled: form.cancelled,
+      crew: form.crew, calledIn: t(form.calledIn), jobFolder: form.jobFolder || null, costed: form.costed, crewTold: form.crewTold, cancelled: form.cancelled,
       trash: t(form.trash), driverReturn: t(form.driverReturn), notes: form.notes.trim(), internalNotes: form.internalNotes.trim(),
     };
     setBusy(true); setErr(null);
@@ -226,6 +245,7 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
                 {pmOpts.map(p => <option key={p} value={p}>{p || '—'}</option>)}
               </SelectField>
             </R>
+            <R isMobile={isMobile} label="Guys know" hint="Ticks itself after a Teams send"><Switch checked={form.crewTold} onChange={v => set({ crewTold: v })} ariaLabel="Guys know" /></R>
             <FormRow stacked label="Job folder">
               <Segmented ariaLabel="Job folder" value={form.jobFolder} onChange={v => set({ jobFolder: v })} options={FOLDER_OPTS} />
             </FormRow>

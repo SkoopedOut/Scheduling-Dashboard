@@ -23,6 +23,7 @@ import ExcelJS from 'exceljs';
 import { BOOT } from './siteConfig.js';
 import { getToken, getTokenForScopes } from './auth.js';
 import { getWeekFileInfo } from './sharepoint.js';
+import { updateOpenWorkbook } from './liveExcel.js';
 
 export const STORE_START_SAT = '2027-01-02';
 export const DATA_FOLDER = 'Schedule/Site Data';
@@ -73,6 +74,7 @@ function cleanJob(j) {
     calledIn: j.calledIn ?? null,
     jobFolder: j.jobFolder ?? null,
     costed: !!j.costed,
+    crewTold: !!j.crewTold,
     cancelled: !!j.cancelled,
     trash: j.trash ?? null,
     driverReturn: j.driverReturn ?? null,
@@ -248,7 +250,7 @@ async function putFile(token, driveId, path, body, contentType, { eTag = null, e
   else if (guard && !exists) q = '?@microsoft.graph.conflictBehavior=fail';
   const res = await fetch(`${GRAPH_BASE}/drives/${driveId}/root:/${encodePath(path)}:/content${q}`, { method: 'PUT', headers, body });
   if (res.status === 412 || res.status === 409) { const e = new Error('Someone else saved this a moment ago.'); e.conflict = true; throw e; }
-  if (res.status === 423) throw new Error('the file is open in Excel — close it and save again');
+  if (res.status === 423) { const e = new Error('the file is open in Excel — close it and save again'); e.locked = true; throw e; }
   if (res.status === 403) throw new Error('SharePoint refused the save (403). You need Edit rights on the Schedule folder.');
   if (!res.ok) throw new Error(`save failed (${res.status})`);
   return res.json();
@@ -337,11 +339,55 @@ async function writeBackup(token, driveId, satKey, composed, savedAt, savedBy) {
   const bPath = backupPath(satKey);
   try {
     const buf = await buildBackupWorkbook(satKey, composed, { savedAt, savedBy });
-    await putFile(token, driveId, bPath, buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { guard: false });
+    try {
+      await putFile(token, driveId, bPath, buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { guard: false });
+    } catch (e) {
+      if (!e.locked) throw e;
+      // Someone has it open: edit the cells in place instead
+      const res = await fetch(`${GRAPH_BASE}/drives/${driveId}/root:/${encodePath(bPath)}?select=id&_cb=${Date.now()}`, { headers: { Authorization: `Bearer ${token}`, ...noCache } });
+      if (!res.ok) throw e;
+      await updateOpenWorkbook(token, driveId, (await res.json()).id, buf);
+    }
     return { ok: true, path: bPath };
   } catch (e) {
     return { ok: false, path: bPath, error: e.message || String(e) };
   }
+}
+
+// One backup write per week at a time, so an older copy can't land last
+const backupQueue = new Map();
+function inTurn(satKey, fn) {
+  const next = (backupQueue.get(satKey) || Promise.resolve()).catch(() => {}).then(fn);
+  backupQueue.set(satKey, next);
+  return next;
+}
+
+// Rewrite a week's backup log book from what is saved now
+export async function refreshBackup(satKey, roster) {
+  const token = await writeToken();
+  const driveId = await resolveDrive(token);
+  return inTurn(satKey, async () => {
+    const r = await readJson(dataPath(satKey));
+    if (!r) return { ok: true };
+    const composed = composeWeek(satKey, roster, r.data.days || {});
+    return writeBackup(token, driveId, satKey, composed, r.data.savedAt || new Date().toISOString(), r.data.savedBy || '');
+  });
+}
+
+// True when the week was saved after its backup log book was last written
+export async function backupIsBehind(satKey) {
+  const token = await getToken();
+  if (!token) return false;
+  const driveId = await resolveDrive(token);
+  const modified = async path => {
+    const res = await fetch(`${GRAPH_BASE}/drives/${driveId}/root:/${encodePath(path)}?select=lastModifiedDateTime&_cb=${Date.now()}`,
+      { headers: { Authorization: `Bearer ${token}`, ...noCache } });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Couldn't check ${path.split('/').pop()} (${res.status}).`);
+    return Date.parse((await res.json()).lastModifiedDateTime);
+  };
+  const [data, backup] = await Promise.all([modified(dataPath(satKey)), modified(backupPath(satKey))]);
+  return data != null && (backup == null || backup < data);
 }
 
 // Writes the week's JSON (guarded against overwriting someone else's
@@ -354,7 +400,7 @@ export async function saveStoreWeek(satKey, week, { eTag = null, exists = false,
   const payload = weekPayload(satKey, week, savedAt, savedBy);
   const saved = await putFile(token, driveId, dataPath(satKey), JSON.stringify(payload, null, 2), 'application/json', { eTag, exists });
   const composed = composeWeek(satKey, roster, payload.days);
-  const backup = await writeBackup(token, driveId, satKey, composed, savedAt, savedBy);
+  const backup = await inTurn(satKey, () => writeBackup(token, driveId, satKey, composed, savedAt, savedBy));
   composed._meta = {
     source: 'site', exists: true, path: dataPath(satKey), satKey,
     eTag: saved.eTag || null, fileName: `Site data · ${saved.name || satKey + '.json'}`,
@@ -465,34 +511,34 @@ export async function createSeason(year, roster, { onProgress = () => {} } = {})
   const existing = await listStoreWeeks([...new Set(sats.map(s => s.slice(0, 4)))]);
   const todo = sats.filter(s => !existing.has(s));
   let done = 0, failed = [];
+  const behind = [];
   onProgress({ done, total: todo.length });
   await inBatches(todo, 3, async sat => {
-    try { await saveStoreWeek(sat, composeWeek(sat, roster), { exists: false, roster }); }
+    try {
+      const { backup } = await saveStoreWeek(sat, composeWeek(sat, roster), { exists: false, roster });
+      if (!backup.ok) behind.push({ satKey: sat, error: backup.error });
+    }
     catch (e) { if (!e.conflict) failed.push(`${sat}: ${e.message}`); }
     onProgress({ done: ++done, total: todo.length });
   });
-  return { created: todo.length - failed.length, skipped: existing.size, failed };
+  return { created: todo.length - failed.length, skipped: existing.size, failed, behind };
 }
 
 // After a roster change: rewrite the backup log books of existing weeks
 // (from `fromSat` on) so they show the new roster. Week data is untouched.
 export async function rebuildBackups(fromSat, roster, { onProgress = () => {} } = {}) {
-  const token = await writeToken();
-  const driveId = await resolveDrive(token);
   const years = [fromSat.slice(0, 4), String(+fromSat.slice(0, 4) + 1)];
   const sats = [...await listStoreWeeks(years)].filter(s => s >= fromSat).sort();
-  let done = 0; const failed = [];
+  let done = 0; const failed = [], behind = [];
   onProgress({ done, total: sats.length });
   await inBatches(sats, 3, async sat => {
-    try {
-      const r = await readJson(dataPath(sat));
-      const composed = composeWeek(sat, roster, r?.data?.days || {});
-      const b = await writeBackup(token, driveId, sat, composed, r?.data?.savedAt || new Date().toISOString(), r?.data?.savedBy || '');
-      if (!b.ok) failed.push(`${sat}: ${b.error}`);
-    } catch (e) { failed.push(`${sat}: ${e.message}`); }
+    let error = null;
+    try { const b = await refreshBackup(sat, roster); if (!b.ok) error = b.error; }
+    catch (e) { error = e.message; }
+    if (error) { failed.push(`${sat}: ${error}`); behind.push({ satKey: sat, error }); }
     onProgress({ done: ++done, total: sats.length });
   });
-  return { total: sats.length, failed };
+  return { total: sats.length, failed, behind };
 }
 
 // ============================================================
@@ -532,8 +578,8 @@ export async function buildBackupWorkbook(satKey, week, { savedAt = new Date().t
 
   // Job notes, one row per job that has any (scope notes, internal notes, status)
   const notesRows = [];
-  for (const dayName of DAYS) for (const j of week[dayName]?.jobs || []) {
-    if (j.notes || j.internalNotes || j.costed) notesRows.push([dayName, week[dayName].date, j.num, j.customer, j.costed ? 'Job costed' : j.cancelled ? 'Cancelled' : '', j.notes || '', j.internalNotes || '']);
+  for (const dayName of DAYS) for (const [num, j] of jobSlots(week[dayName]?.jobs)) {
+    if (j.notes || j.internalNotes || j.costed) notesRows.push([dayName, week[dayName].date, num, j.customer, j.costed ? 'Job costed' : j.cancelled ? 'Cancelled' : '', j.notes || '', j.internalNotes || '']);
   }
   const ns = wb.addWorksheet('Job Notes');
   ns.columns = [{ header: 'Day', width: 12 }, { header: 'Date', width: 12 }, { header: '#', width: 5 }, { header: 'Customer / job', width: 30 }, { header: 'Status', width: 12 }, { header: 'Scope / job notes', width: 70 }, { header: 'Internal notes (office only)', width: 60 }];
@@ -551,6 +597,23 @@ export async function buildBackupWorkbook(satKey, week, { savedAt = new Date().t
     [`Website data file: Documents/${dataPath(satKey)}`, { color: { argb: 'FF666666' } }],
   ].forEach(([t, f], i) => { const c = about.getCell(i + 1, 1); c.value = t; c.font = { name: 'Calibri', size: 11, ...f }; });
   return wb.xlsx.writeBuffer();
+}
+
+// Which numbered slot each job lands in on a day tab. Jobs without a number,
+// or sharing one, go after the last slot.
+function jobSlots(jobs = []) {
+  const byNum = new Map();
+  const extra = [];
+  for (const j of jobs) { if (j.num && !byNum.has(j.num)) byNum.set(j.num, j); else extra.push(j); }
+  let maxNum = Math.max(JOB_SLOTS, ...byNum.keys(), 0);
+  for (const j of extra) byNum.set(++maxNum, { ...j, num: maxNum });
+  return byNum;
+}
+
+// Rows of wrapped text a value needs in a column this wide
+function wrappedLines(text, width) {
+  const perLine = Math.max(1, Math.floor(width * 1.05));
+  return String(text ?? '').split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
 }
 
 function writeDaySheet(ws, d) {
@@ -587,11 +650,8 @@ function writeDaySheet(ws, d) {
   ws.getRow(5).height = 6;
 
   // Jobs — slots keep their numbers; empty slots stay as blank numbered rows
-  const byNum = new Map();
-  const extra = [];
-  for (const j of d.jobs || []) { if (j.num && !byNum.has(j.num)) byNum.set(j.num, j); else extra.push(j); }
-  let maxNum = Math.max(JOB_SLOTS, ...byNum.keys(), 0);
-  for (const j of extra) byNum.set(++maxNum, { ...j, num: maxNum });
+  const byNum = jobSlots(d.jobs);
+  let maxNum = Math.max(JOB_SLOTS, ...byNum.keys());
   // The parser ends the last job after two rows, so a big last crew gets a
   // trailing empty slot to close its block.
   if ((byNum.get(maxNum)?.crew || []).length > MAX_CREW_PER_ROW * 2) maxNum++;
@@ -601,7 +661,11 @@ function writeDaySheet(ws, d) {
     const crew = j?.crew || [];
     const height = Math.max(2, Math.ceil(crew.length / MAX_CREW_PER_ROW));
     const end = row + height - 1;
-    for (let r = row; r <= end; r++) ws.getRow(r).height = 23.15;
+    // Make the block tall enough that long text isn't cut off
+    const lines = Math.max(...[['customer', 'B'], ['location', 'D'], ['trucks', 'F'], ['trash', 'O'], ['driverReturn', 'P']]
+      .map(([k, col]) => wrappedLines(j?.[k], widths[col])));
+    const rowHeight = Math.max(23.15, Math.ceil((lines * 15) / height));
+    for (let r = row; r <= end; r++) ws.getRow(r).height = rowHeight;
     const strike = !!j?.cancelled;
     const c = set(`A${row}`, n, { bold: true, color: { argb: 'FFFFFFFF' } }, { alignment: { horizontal: 'center', vertical: 'middle' } });
     // Job costed: green slot number (the parser only reads the value)
@@ -629,6 +693,7 @@ function writeDaySheet(ws, d) {
       const [top, below] = folderCells(j.jobFolder);
       if (top) set(`N${row}`, top, {}, { alignment: { horizontal: 'center' } });
       if (below) set(`N${row + 1}`, below, { bold: true }, { alignment: { horizontal: 'center' } });
+      if (j.crewTold) set(`M${row + 1}`, 'x', {}, { alignment: { horizontal: 'center', vertical: 'middle' } });
       if (j.trash) set(`O${row}`, j.trash, {}, wrapMid);
       if (j.driverReturn) set(`P${row}`, j.driverReturn, {}, wrapMid);
     }

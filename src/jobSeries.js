@@ -200,6 +200,7 @@ export function buildItems(rows, dates, patch) {
     const job = applyPatch(r.job, patch);
     const same = toDate === r.date;
     if (same && !hasPatch(patch)) continue;
+    if (!same) job.crewTold = false; // new date, so the guys need telling again
     items.push({ fromSat: r.sat, fromDay: r.day, id: r.job.id, toSat: getSaturdayKey(new Date(toDate + 'T12:00:00')), toDay: dayNameOf(toDate), toDate, job });
   }
   return items;

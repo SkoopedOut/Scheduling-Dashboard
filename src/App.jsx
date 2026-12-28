@@ -13,9 +13,9 @@ function PanelFallback(){
 }
 import { fetchScheduleFromSharePoint } from './sharepoint.js';
 import { isStoreWeek, STORE_START_SAT, loadStoreWeek, saveStoreWeek, cloneWeek, composeWeek, emptyRoster, rosterFromWeek,
-  loadRoster, saveRoster, createSeason, rebuildBackups, seasonSaturdays, listStoreWeeks, snapshotFile, dataPath, ROSTER_PATH, loadHistory, appendHistory, loadSettingsFile, saveSettingsFile } from './weekStore.js';
+  loadRoster, saveRoster, createSeason, rebuildBackups, refreshBackup, backupIsBehind, seasonSaturdays, listStoreWeeks, snapshotFile, dataPath, ROSTER_PATH, loadHistory, appendHistory, loadSettingsFile, saveSettingsFile } from './weekStore.js';
 import { upsertJob, deleteJob, setOut, setNotes, addCopies, datesByWeek, applySeriesToWeek } from './weekEdits.js';
-import { EditBar, SeasonPanel, JobEditorSheet, RosterEditorSheet, OutSheet, NotesSheet } from './editing/WeekEditing.jsx';
+import { EditBar, SeasonPanel, BackupBanner, JobEditorSheet, RosterEditorSheet, OutSheet, NotesSheet } from './editing/WeekEditing.jsx';
 import { JobSeriesSheet } from './editing/JobSeriesSheet.jsx';
 import {
   DAY_ORDER, PM_COLORS, SYS, foremanColor, REFRESH_MS, getTodayDayName, formatDate, getWeekLabel, getSaturdayKey,
@@ -45,6 +45,8 @@ import { profileFor, rosterKey } from './profiles.js';
 // The week that contains today. Always evaluated when needed (never cached at
 // load) so a dashboard left open past midnight still means the real "today".
 const thisWeekSat=()=>getSaturdayKey();
+const STALE_KEY="hub-dash-stale-backups";
+const BEHIND="it was saved after the Excel was last written";
 
 // ── Responsive hook ──────────────────────────────────────────
 function useIsMobile(){
@@ -167,6 +169,14 @@ export default function App(){
   // Site-owned weeks: SharePoint eTag + whether the file exists, per week
   const [storeMeta,setStoreMeta]=useState({});
   const [saveState,setSaveState]=useState(null);
+  // Weeks whose backup Excel is missing saved changes: {satKey: reason}.
+  // Kept across reloads and retried until the write succeeds.
+  const [staleBackups,setStaleBackups]=useState(()=>{
+    try{ return JSON.parse(localStorage.getItem(STALE_KEY))||{}; }catch{ return {}; }
+  });
+  const [retryingBackups,setRetryingBackups]=useState(false);
+  const retryingRef=useRef(false);
+  const checkedBackups=useRef(new Set());
   const [editing,setEditing]=useState(null); // {kind:'job'|'roster'|'out'|'notes', day, job, tab}
   // One roster for every site-owned week (Schedule/Site Data/roster.json)
   const [master,setMaster]=useState(null); // {roster, eTag, exists}
@@ -193,6 +203,22 @@ export default function App(){
     return()=>{alive=false;};
   },[mode]);
   useEffect(()=>{saveChangeLog(changeLog);},[changeLog]);
+  // Retry failed backup writes on their own. Ones only spotted on load wait
+  // for the button, so no sign-in popup appears out of nowhere.
+  const retryKeys=Object.keys(staleBackups).filter(k=>staleBackups[k]!==BEHIND).join();
+  useEffect(()=>{
+    if(mode!=="live"||!retryKeys) return;
+    const timer=setInterval(()=>retryBackups(retryKeys.split(",")),30000);
+    return()=>clearInterval(timer);
+  },[mode,retryKeys]);
+  const savedWeek=!!storeMeta[currentWeekSat]?.exists;
+  useEffect(()=>{
+    if(mode!=="live"||!savedWeek||checkedBackups.current.has(currentWeekSat)) return;
+    checkedBackups.current.add(currentWeekSat);
+    backupIsBehind(currentWeekSat)
+      .then(behind=>{ if(behind&&!staleBackups[currentWeekSat]) noteBackup(currentWeekSat,BEHIND); })
+      .catch(e=>console.warn("Backup check failed",e));
+  },[mode,currentWeekSat,savedWeek]);
   // Company settings (Site Data/settings.json): load once signed in. Missing
   // file = built-in values. settingsRev re-renders everything after a change.
   const [settingsFile,setSettingsFile]=useState(null);
@@ -424,6 +450,27 @@ export default function App(){
     const r=await editWeek(satKey,w=>revertEntry(w,entry),{base,meta,quiet:true,historyExtra:{revertOf:entry.id,revertNote:revertLabel(entry)}});
     return r.ok?true:r.error;
   }
+  function noteBackup(satKey,error){
+    setStaleBackups(st=>{
+      if(!error&&!(satKey in st)) return st;
+      const next={...st};
+      if(error) next[satKey]=error; else delete next[satKey];
+      try{ localStorage.setItem(STALE_KEY,JSON.stringify(next)); }catch{ /* kept for this visit only */ }
+      return next;
+    });
+  }
+  async function retryBackups(satKeys){
+    if(retryingRef.current) return;
+    retryingRef.current=true;setRetryingBackups(true);
+    try{
+      const m=await ensureMaster();
+      for(const sat of satKeys){
+        try{ const b=await refreshBackup(sat,m.roster); noteBackup(sat,b.ok?null:b.error); }
+        catch(e){ noteBackup(sat,e.message); }
+      }
+    }catch(e){ console.warn("Backup retry failed",e); }
+    finally{ retryingRef.current=false;setRetryingBackups(false); }
+  }
   async function editWeek(satKey,mutate,{base:givenBase,meta:givenMeta,quiet=false,historyExtra=null}={}){
     if(!quiet) setSaveState({status:"saving"});
     let base=givenBase||weeksCache[satKey]||{};
@@ -433,6 +480,7 @@ export default function App(){
         const next=mutate(cloneWeek(base));
         const {week,backup}=await saveStoreWeek(satKey,next,{eTag:meta.eTag,exists:!!meta.exists,roster:masterRef.current?.roster});
         const m=week._meta; delete week._meta;
+        noteBackup(satKey,backup.ok?null:backup.error);
         recordHistory(satKey,base,week,historyExtra);
         setStoreMeta(st=>({...st,[satKey]:m}));
         ingestWeek(satKey,week);
@@ -453,6 +501,20 @@ export default function App(){
       }
     }
     return false;
+  }
+  // After a Teams send: tick "Guys know" on that job. One at a time, each
+  // on a fresh copy of the week, so quick sends don't collide.
+  const tellQueue=useRef(Promise.resolve());
+  function markCrewTold(satKey,day,jobId){
+    const next=tellQueue.current.then(async()=>{
+      const m=await ensureMaster();
+      const fresh=await loadStoreWeek(satKey,m.roster);
+      const meta=fresh._meta||{};delete fresh._meta;
+      const r=await editWeek(satKey,w=>{ const j=w[day]?.jobs.find(x=>x.id===jobId); if(j) j.crewTold=true; return w; },{base:fresh,meta,quiet:true});
+      return r.ok;
+    }).catch(e=>{ console.warn("Couldn't tick Guys know",e); return false; });
+    tellQueue.current=next;
+    return next;
   }
   // Save a job, then copy it onto dates in other weeks (month-wide add).
   // Each other week is read fresh from SharePoint and copied to Snapshots
@@ -537,7 +599,7 @@ export default function App(){
     const fromSat=nowSat>STORE_START_SAT?nowSat:STORE_START_SAT;
     setSaveState({status:"rebuilding",done:0,total:0});
     rebuildBackups(fromSat,saved.roster,{onProgress:p=>setSaveState({status:"rebuilding",...p})})
-      .then(r=>setSaveState({status:"rebuilt",total:r.total,failed:r.failed}))
+      .then(r=>{ r.behind.forEach(b=>noteBackup(b.satKey,b.error)); setSaveState({status:"rebuilt",total:r.total,failed:r.failed}); })
       .catch(e=>setSaveState({status:"rebuilt",total:0,failed:[e.message]}));
     return true;
   }
@@ -566,6 +628,7 @@ export default function App(){
       const m=await ensureMaster();
       setSeasonStatus(st=>({...st,[year]:{...(st[year]||{}),state:"creating",done:0,todo:0}}));
       const r=await createSeason(year,m.roster,{onProgress:p=>setSeasonStatus(st=>({...st,[year]:{...(st[year]||{}),state:"creating",done:p.done,todo:p.total}}))});
+      r.behind.forEach(b=>noteBackup(b.satKey,b.error));
       setSeasonStatus(st=>({...st,[year]:{...(st[year]||{}),state:"ready",failed:r.failed}}));
       await checkSeason(year);
       if(isStoreWeek(currentWeekSatRef.current)) refreshData();
@@ -838,6 +901,7 @@ export default function App(){
             <span style={{fontSize:13,color:A.label2}}>{activeSub.find(s=>s.id===activeTab)?.hint}</span>
           </div>
         )}
+        {mode==="live"&&<BackupBanner stale={staleBackups} busy={retryingBackups} labelOf={satKeyToLabel} onRetry={()=>retryBackups(Object.keys(staleBackups))}/>}
         {weekNavTabs&&(
           <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:16}}>
             <CircleButton icon="chevronLeft" onClick={()=>navigateWeek(-1)} ariaLabel="Previous week" size={30}/>
@@ -893,7 +957,7 @@ export default function App(){
                   <ProfilesPanel weekData={data} onStoreChange={setProfiles} siteRoster={master?.exists?master.roster:null} loadSiteRoster={loadSiteRoster} onSaveRoster={editRoster}/>
                 </Suspense>}
                 {activeTab==="send"&&<Suspense fallback={<PanelFallback/>}>
-                  <TeamsMessagePanel weekData={data} selectedDay={selectedDay} profiles={profiles} weekLabel={getWeekLabel(data)}/>
+                  <TeamsMessagePanel onSent={isStoreWeek(currentWeekSat)?(day,id)=>markCrewTold(currentWeekSat,day,id):null} weekData={data} selectedDay={selectedDay} profiles={profiles} weekLabel={getWeekLabel(data)}/>
                 </Suspense>}
               </>
         }

@@ -93,7 +93,8 @@ export function headcountMismatch(job){
 // `foremen` is a Set of lowercased crew-header names. Cancelled jobs and jobs
 // that stand alone come back unchanged.
 export function groupStops(jobs,foremen){
-  const fOf=j=>j.cancelled?[]:(j.crew||[]).map(n=>canonicalName(n).toLowerCase()).filter(n=>n&&foremen?.has(n));
+  // A foreman who is also the job's driver counts once
+  const fOf=j=>j.cancelled?[]:[...new Set((j.crew||[]).map(n=>canonicalName(n).toLowerCase()))].filter(n=>n&&foremen?.has(n));
   const byForeman=new Map();
   for(const j of jobs) for(const f of fOf(j)){ if(!byForeman.has(f)) byForeman.set(f,[]); byForeman.get(f).push(j); }
   const placed=new Set(),out=[];

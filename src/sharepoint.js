@@ -323,6 +323,8 @@ export async function parseExcelFile(arrayBuffer) {
     data[dayName] = parseDaySheet(sheet, dayName, styleSheet);
   }
 
+  readJobNotesTab(workbook.Sheets['Job Notes'], data);
+
   return data;
 }
 
@@ -331,6 +333,50 @@ function cellVal(sheet, ref) {
   if (!cell) return null;
   if (cell.t === 'd') return cell.v;
   return cell.v;
+}
+
+// The website's backup log books keep scope notes, internal notes and the
+// costed mark on a "Job Notes" tab (Day, Date, #, Customer, Status, Scope,
+// Internal). Put them back on their jobs.
+function readJobNotesTab(sheet, data) {
+  if (!sheet) return;
+  for (let r = 2; r <= 1000; r++) {
+    const day = cellVal(sheet, `A${r}`);
+    const num = Number(cellVal(sheet, `C${r}`));
+    const job = data[day]?.jobs.find(j => j.num === num);
+    if (!job) continue;
+    if (cellVal(sheet, `E${r}`) === 'Job costed') job.costed = true;
+    const notes = cellVal(sheet, `F${r}`), internal = cellVal(sheet, `G${r}`);
+    if (notes) job.notes = String(notes);
+    if (internal) job.internalNotes = String(internal);
+  }
+}
+
+// Everything typed in one column of a job's block (job row + rows below)
+function blockText(sheet, col, from, to, sep) {
+  const parts = [];
+  for (let r = from; r <= to; r++) {
+    const v = cellVal(sheet, `${col}${r}`);
+    const t = v == null ? '' : String(v).trim().replace(/\s*\n\s*/g, ', ');
+    if (t) parts.push(t);
+  }
+  return parts.length ? parts.join(sep) : null;
+}
+
+// Free text under the "SCHEDULER NOTES:" heading
+function readSchedulerNotes(sheet) {
+  const cols = 'ABCDEFGHIJKLMNOP'.split('');
+  for (let r = 4; r <= 150; r++) {
+    const a = cellVal(sheet, `A${r}`);
+    if (typeof a !== 'string' || !/scheduler\s*notes/i.test(a)) continue;
+    const lines = [a.replace(/^.*?scheduler\s*notes\s*:?/i, '').trim()];
+    for (let n = r; n <= r + 15; n++) {
+      lines.push(cols.filter(c => !(n === r && c === 'A'))
+        .map(c => String(cellVal(sheet, `${c}${n}`) ?? '').trim()).filter(Boolean).join(' '));
+    }
+    return lines.filter(Boolean).join('\n');
+  }
+  return '';
 }
 
 // A job row is "cancelled" when the scheduler strikes it through in Excel.
@@ -393,14 +439,15 @@ function parseDaySheet(sheet, dayName, styleSheet) {
     if (!customer || !String(customer).trim()) continue; // Empty job slot
 
     const poJob = cellVal(sheet, `C${row}`);
-    const location = cellVal(sheet, `D${row}`);
     const onsiteTime = cellVal(sheet, `E${row}`);
-    const trucks = cellVal(sheet, `F${row}`);
     const numMenRaw = cellVal(sheet, `G${row}`);
     const calledIn = cellVal(sheet, `M${row}`);
 
+    // "4-5" or "?" are kept as written; "na" means no number
+    const menText = typeof numMenRaw === 'string' ? numMenRaw.trim() : '';
     const numMen = typeof numMenRaw === 'number' ? numMenRaw
-      : (typeof numMenRaw === 'string' && /^\d+$/.test(numMenRaw.trim()) ? parseInt(numMenRaw.trim(), 10) : null);
+      : /^\d+$/.test(menText) ? parseInt(menText, 10)
+      : menText && !/^n\/?a$/i.test(menText) ? menText : null;
 
     // Crew: columns H-L on the job row plus every row until the next job number
     const crewEnd = i + 1 < numberedRows.length ? numberedRows[i + 1].row - 1 : row + 1;
@@ -435,13 +482,18 @@ function parseDaySheet(sheet, dayName, styleSheet) {
       num,
       customer: typeof customer === 'string' ? customer.trim() : String(customer),
       poJob: poJob != null ? String(poJob).trim() : null,
-      location: typeof location === 'string' ? location.trim().replace(/\n/g, ', ') : null,
+      // A second address or truck is often written on the row below
+      location: blockText(sheet, 'D', row, crewEnd, ' / '),
       onsiteTime: onsiteTime != null ? String(onsiteTime).trim() : null,
-      trucks: trucks != null ? String(trucks).trim() : null,
+      trucks: blockText(sheet, 'F', row, crewEnd, ', '),
       numMen,
       crew,
       calledIn: calledIn != null ? String(calledIn).trim() : null,
       jobFolder,
+      // "x" under the PM's initials: the guys have been told
+      crewTold: /(^|,)x(,|$)/i.test(blockText(sheet, 'M', row + 1, crewEnd, ',') || ''),
+      trash: blockText(sheet, 'O', row, crewEnd, ' '),
+      driverReturn: blockText(sheet, 'P', row, crewEnd, ' '),
       cancelled: jobRowCancelled(styleSheet, row),
     });
   }
@@ -461,7 +513,7 @@ function parseDaySheet(sheet, dayName, styleSheet) {
     unassigned = [];
   }
 
-  return { day: dayName, date: dateStr, jobs, crews, pools, unavailable, unassigned };
+  return { day: dayName, date: dateStr, jobs, crews, pools, unavailable, unassigned, notes: readSchedulerNotes(sheet) };
 }
 
 // ============================================================
