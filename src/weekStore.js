@@ -532,8 +532,8 @@ export async function buildBackupWorkbook(satKey, week, { savedAt = new Date().t
 
   // Job notes, one row per job that has any (scope notes, internal notes, status)
   const notesRows = [];
-  for (const dayName of DAYS) for (const j of week[dayName]?.jobs || []) {
-    if (j.notes || j.internalNotes || j.costed) notesRows.push([dayName, week[dayName].date, j.num, j.customer, j.costed ? 'Job costed' : j.cancelled ? 'Cancelled' : '', j.notes || '', j.internalNotes || '']);
+  for (const dayName of DAYS) for (const [num, j] of jobSlots(week[dayName]?.jobs)) {
+    if (j.notes || j.internalNotes || j.costed) notesRows.push([dayName, week[dayName].date, num, j.customer, j.costed ? 'Job costed' : j.cancelled ? 'Cancelled' : '', j.notes || '', j.internalNotes || '']);
   }
   const ns = wb.addWorksheet('Job Notes');
   ns.columns = [{ header: 'Day', width: 12 }, { header: 'Date', width: 12 }, { header: '#', width: 5 }, { header: 'Customer / job', width: 30 }, { header: 'Status', width: 12 }, { header: 'Scope / job notes', width: 70 }, { header: 'Internal notes (office only)', width: 60 }];
@@ -551,6 +551,23 @@ export async function buildBackupWorkbook(satKey, week, { savedAt = new Date().t
     [`Website data file: Documents/${dataPath(satKey)}`, { color: { argb: 'FF666666' } }],
   ].forEach(([t, f], i) => { const c = about.getCell(i + 1, 1); c.value = t; c.font = { name: 'Calibri', size: 11, ...f }; });
   return wb.xlsx.writeBuffer();
+}
+
+// Which numbered slot each job lands in on a day tab. Jobs without a number,
+// or sharing one, go after the last slot.
+function jobSlots(jobs = []) {
+  const byNum = new Map();
+  const extra = [];
+  for (const j of jobs) { if (j.num && !byNum.has(j.num)) byNum.set(j.num, j); else extra.push(j); }
+  let maxNum = Math.max(JOB_SLOTS, ...byNum.keys(), 0);
+  for (const j of extra) byNum.set(++maxNum, { ...j, num: maxNum });
+  return byNum;
+}
+
+// Rows of wrapped text a value needs in a column this wide
+function wrappedLines(text, width) {
+  const perLine = Math.max(1, Math.floor(width * 1.05));
+  return String(text ?? '').split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
 }
 
 function writeDaySheet(ws, d) {
@@ -587,11 +604,8 @@ function writeDaySheet(ws, d) {
   ws.getRow(5).height = 6;
 
   // Jobs — slots keep their numbers; empty slots stay as blank numbered rows
-  const byNum = new Map();
-  const extra = [];
-  for (const j of d.jobs || []) { if (j.num && !byNum.has(j.num)) byNum.set(j.num, j); else extra.push(j); }
-  let maxNum = Math.max(JOB_SLOTS, ...byNum.keys(), 0);
-  for (const j of extra) byNum.set(++maxNum, { ...j, num: maxNum });
+  const byNum = jobSlots(d.jobs);
+  let maxNum = Math.max(JOB_SLOTS, ...byNum.keys());
   // The parser ends the last job after two rows, so a big last crew gets a
   // trailing empty slot to close its block.
   if ((byNum.get(maxNum)?.crew || []).length > MAX_CREW_PER_ROW * 2) maxNum++;
@@ -601,7 +615,11 @@ function writeDaySheet(ws, d) {
     const crew = j?.crew || [];
     const height = Math.max(2, Math.ceil(crew.length / MAX_CREW_PER_ROW));
     const end = row + height - 1;
-    for (let r = row; r <= end; r++) ws.getRow(r).height = 23.15;
+    // Make the block tall enough that long text isn't cut off
+    const lines = Math.max(...[['customer', 'B'], ['location', 'D'], ['trucks', 'F'], ['trash', 'O'], ['driverReturn', 'P']]
+      .map(([k, col]) => wrappedLines(j?.[k], widths[col])));
+    const rowHeight = Math.max(23.15, Math.ceil((lines * 15) / height));
+    for (let r = row; r <= end; r++) ws.getRow(r).height = rowHeight;
     const strike = !!j?.cancelled;
     const c = set(`A${row}`, n, { bold: true, color: { argb: 'FFFFFFFF' } }, { alignment: { horizontal: 'center', vertical: 'middle' } });
     // Job costed: green slot number (the parser only reads the value)

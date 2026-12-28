@@ -95,7 +95,25 @@ function IssueRow({ icon, color, title, children, last }) {
 // Calendar-style colored bar at the leading edge of a job
 // First lines of a job's notes; opens the Notes tab when editable
 function JobNote({ job, p }) {
-  return <>{job.notes && <NoteBox job={job} p={p} text={job.notes} />}{job.internalNotes && <NoteBox job={job} p={p} text={job.internalNotes} internal />}</>;
+  return <>
+    {job.notes && <NoteBox job={job} p={p} text={job.notes} />}
+    {job.internalNotes && <NoteBox job={job} p={p} text={job.internalNotes} internal />}
+    {(job.trash || job.driverReturn) && (
+      <div style={{ marginTop: 6, fontSize: 13, color: A.label2, lineHeight: 1.45 }}>
+        {job.trash && <div><b style={{ fontWeight: 600 }}>Trash coming back · </b><Highlight text={job.trash} q={p.q} /></div>}
+        {job.driverReturn && <div><b style={{ fontWeight: 600 }}>Driver / W-H arrival · </b><Highlight text={job.driverReturn} q={p.q} /></div>}
+      </div>
+    )}
+  </>;
+}
+// Log book weeks only; site weeks show the day's notes above the list
+function DayNotes({ text }) {
+  return (
+    <Group style={{ padding: '10px 16px', marginBottom: 22 }}>
+      <div style={{ fontSize: 12, fontWeight: 600, color: A.label2, marginBottom: 2 }}>Scheduler notes</div>
+      <div style={{ fontSize: 14, color: A.label, whiteSpace: 'pre-wrap' }}>{text}</div>
+    </Group>
+  );
 }
 function NoteBox({ job, p, text, internal }) {
   const body = (
@@ -136,12 +154,16 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
   const [hlPerson, setHlPerson] = useState(null);
   useEffect(() => { setHlPerson(null); }, [dayData?.day, dayData?.date]);
 
+  const dayNotes = !onEditJob && dayData?.notes;
   if (!dayData?.jobs?.length) return (
+    <>
+    {dayNotes && <DayNotes text={dayNotes} />}
     <Group style={{ padding: '48px 20px', textAlign: 'center' }}>
       <div style={{ color: A.label3, display: 'flex', justifyContent: 'center', marginBottom: 10 }}><Icon name="calendar" size={34} weight={1.5} /></div>
       <div style={{ fontSize: 17, fontWeight: 600, color: A.label }}>No jobs scheduled</div>
       <div style={{ fontSize: 14, color: A.label2, marginTop: 4 }}>{onEditJob ? 'Use Add job to put one on the schedule.' : 'Nothing is on the log book for this day.'}</div>
     </Group>
+    </>
   );
 
   const jobs = dayData.jobs;
@@ -190,6 +212,7 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
 
   return (
     <div>
+      {dayNotes && <DayNotes text={dayNotes} />}
       {q && visibleJobs.length === 0 && (
         <Group style={{ padding: '36px 20px', textAlign: 'center' }}>
           <div style={{ color: A.label3, display: 'flex', justifyContent: 'center', marginBottom: 10 }}><Icon name="search" size={30} weight={1.6} /></div>
