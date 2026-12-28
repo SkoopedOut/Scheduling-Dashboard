@@ -47,6 +47,7 @@ import { profileFor, rosterKey } from './profiles.js';
 const thisWeekSat=()=>getSaturdayKey();
 const STALE_KEY="hub-dash-stale-backups";
 const BEHIND="it was saved after the Excel was last written";
+const WRITING="the page closed while it was still updating";
 
 // ── Responsive hook ──────────────────────────────────────────
 function useIsMobile(){
@@ -176,6 +177,7 @@ export default function App(){
   });
   const [retryingBackups,setRetryingBackups]=useState(false);
   const retryingRef=useRef(false);
+  const writingRef=useRef({}); // backup writes running right now, per week
   const checkedBackups=useRef(new Set());
   const [editing,setEditing]=useState(null); // {kind:'job'|'roster'|'out'|'notes', day, job, tab}
   // One roster for every site-owned week (Schedule/Site Data/roster.json)
@@ -205,7 +207,8 @@ export default function App(){
   useEffect(()=>{saveChangeLog(changeLog);},[changeLog]);
   // Retry failed backup writes on their own. Ones only spotted on load wait
   // for the button, so no sign-in popup appears out of nowhere.
-  const retryKeys=Object.keys(staleBackups).filter(k=>staleBackups[k]!==BEHIND).join();
+  const failedBackups=Object.fromEntries(Object.entries(staleBackups).filter(([k])=>!writingRef.current[k]));
+  const retryKeys=Object.keys(failedBackups).filter(k=>failedBackups[k]!==BEHIND).join();
   useEffect(()=>{
     if(mode!=="live"||!retryKeys) return;
     const timer=setInterval(()=>retryBackups(retryKeys.split(",")),30000);
@@ -216,7 +219,7 @@ export default function App(){
     if(mode!=="live"||!savedWeek||checkedBackups.current.has(currentWeekSat)) return;
     checkedBackups.current.add(currentWeekSat);
     backupIsBehind(currentWeekSat)
-      .then(behind=>{ if(behind&&!staleBackups[currentWeekSat]) noteBackup(currentWeekSat,BEHIND); })
+      .then(behind=>{ if(behind&&!staleBackups[currentWeekSat]&&!writingRef.current[currentWeekSat]) noteBackup(currentWeekSat,BEHIND); })
       .catch(e=>console.warn("Backup check failed",e));
   },[mode,currentWeekSat,savedWeek]);
   // Company settings (Site Data/settings.json): load once signed in. Missing
@@ -459,12 +462,24 @@ export default function App(){
       return next;
     });
   }
+  // The backup is written after the save returns. It stays marked until it
+  // lands, so closing the page part-way is picked up next time.
+  function followBackup(satKey,backup){
+    writingRef.current[satKey]=(writingRef.current[satKey]||0)+1;
+    noteBackup(satKey,WRITING);
+    return backup.catch(e=>({ok:false,error:e.message})).then(b=>{
+      if(--writingRef.current[satKey]===0) delete writingRef.current[satKey];
+      if(!b.superseded) noteBackup(satKey,b.ok?null:b.error);
+      return b;
+    });
+  }
   async function retryBackups(satKeys){
     if(retryingRef.current) return;
     retryingRef.current=true;setRetryingBackups(true);
     try{
       const m=await ensureMaster();
       for(const sat of satKeys){
+        if(writingRef.current[sat]) continue;
         try{ const b=await refreshBackup(sat,m.roster); noteBackup(sat,b.ok?null:b.error); }
         catch(e){ noteBackup(sat,e.message); }
       }
@@ -480,14 +495,18 @@ export default function App(){
         const next=mutate(cloneWeek(base));
         const {week,backup}=await saveStoreWeek(satKey,next,{eTag:meta.eTag,exists:!!meta.exists,roster:masterRef.current?.roster});
         const m=week._meta; delete week._meta;
-        noteBackup(satKey,backup.ok?null:backup.error);
+        const written=followBackup(satKey,backup);
         recordHistory(satKey,base,week,historyExtra);
         setStoreMeta(st=>({...st,[satKey]:m}));
         ingestWeek(satKey,week);
         setWeekStatus(st=>({...st,[satKey]:"loaded"}));
         if(satKey===currentWeekSatRef.current) setFileMeta(m);
-        if(!quiet) setSaveState({status:"saved",backup,at:Date.now()});
-        return quiet?{ok:true,backup}:true;
+        if(!quiet){
+          const at=Date.now();
+          setSaveState({status:"saved",at});
+          written.then(b=>setSaveState(st=>st?.status==="saved"&&st.at===at&&!b.superseded?{...st,backup:b}:st));
+        }
+        return quiet?{ok:true}:true;
       }catch(e){
         if(e.conflict&&attempt===0){
           try{
@@ -901,7 +920,7 @@ export default function App(){
             <span style={{fontSize:13,color:A.label2}}>{activeSub.find(s=>s.id===activeTab)?.hint}</span>
           </div>
         )}
-        {mode==="live"&&<BackupBanner stale={staleBackups} busy={retryingBackups} labelOf={satKeyToLabel} onRetry={()=>retryBackups(Object.keys(staleBackups))}/>}
+        {mode==="live"&&<BackupBanner stale={failedBackups} busy={retryingBackups} labelOf={satKeyToLabel} onRetry={()=>retryBackups(Object.keys(failedBackups))}/>}
         {weekNavTabs&&(
           <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:16}}>
             <CircleButton icon="chevronLeft" onClick={()=>navigateWeek(-1)} ariaLabel="Previous week" size={30}/>
