@@ -38,6 +38,25 @@ export function EditBar({ dayName, onAddJob, onEditRoster, onEditOut, onEditNote
   );
 }
 
+// Stays up until every backup Excel matches what's on the site
+export function BackupBanner({ stale, onRetry, busy, labelOf }) {
+  const keys = Object.keys(stale).sort();
+  if (!keys.length) return null;
+  const why = stale[keys[0]];
+  return (
+    <div role="alert" className="glass" style={{ marginBottom: 16, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', boxShadow: `inset 0 0 0 1px ${SYS.orange}` }}>
+      <Icon name="warning" size={20} color={SYS.orange} />
+      <div style={{ flex: 1, minWidth: 220 }}>
+        <div style={{ fontSize: 15, fontWeight: 600 }}>The backup Excel is missing changes</div>
+        <div style={{ fontSize: 13, color: A.label2, marginTop: 2, lineHeight: 1.45 }}>
+          {keys.map(labelOf).join(', ')}: {why}. Your changes are saved on the site.
+        </div>
+      </div>
+      <FilledButton onClick={onRetry} disabled={busy}>{busy ? <><Spinner size={14} color="#fff" />Updating…</> : 'Update Excel now'}</FilledButton>
+    </div>
+  );
+}
+
 export function SaveStatus({ state }) {
   if (!state) return null;
   const time = state.at ? new Date(state.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';

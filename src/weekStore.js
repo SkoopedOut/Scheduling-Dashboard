@@ -344,6 +344,42 @@ async function writeBackup(token, driveId, satKey, composed, savedAt, savedBy) {
   }
 }
 
+// One backup write per week at a time, so an older copy can't land last
+const backupQueue = new Map();
+function inTurn(satKey, fn) {
+  const next = (backupQueue.get(satKey) || Promise.resolve()).catch(() => {}).then(fn);
+  backupQueue.set(satKey, next);
+  return next;
+}
+
+// Rewrite a week's backup log book from what is saved now
+export async function refreshBackup(satKey, roster) {
+  const token = await writeToken();
+  const driveId = await resolveDrive(token);
+  return inTurn(satKey, async () => {
+    const r = await readJson(dataPath(satKey));
+    if (!r) return { ok: true };
+    const composed = composeWeek(satKey, roster, r.data.days || {});
+    return writeBackup(token, driveId, satKey, composed, r.data.savedAt || new Date().toISOString(), r.data.savedBy || '');
+  });
+}
+
+// True when the week was saved after its backup log book was last written
+export async function backupIsBehind(satKey) {
+  const token = await getToken();
+  if (!token) return false;
+  const driveId = await resolveDrive(token);
+  const modified = async path => {
+    const res = await fetch(`${GRAPH_BASE}/drives/${driveId}/root:/${encodePath(path)}?select=lastModifiedDateTime&_cb=${Date.now()}`,
+      { headers: { Authorization: `Bearer ${token}`, ...noCache } });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Couldn't check ${path.split('/').pop()} (${res.status}).`);
+    return Date.parse((await res.json()).lastModifiedDateTime);
+  };
+  const [data, backup] = await Promise.all([modified(dataPath(satKey)), modified(backupPath(satKey))]);
+  return data != null && (backup == null || backup < data);
+}
+
 // Writes the week's JSON (guarded against overwriting someone else's
 // save), then its backup log book. A failed backup does not undo the save.
 export async function saveStoreWeek(satKey, week, { eTag = null, exists = false, savedBy = '', roster } = {}) {
@@ -354,7 +390,7 @@ export async function saveStoreWeek(satKey, week, { eTag = null, exists = false,
   const payload = weekPayload(satKey, week, savedAt, savedBy);
   const saved = await putFile(token, driveId, dataPath(satKey), JSON.stringify(payload, null, 2), 'application/json', { eTag, exists });
   const composed = composeWeek(satKey, roster, payload.days);
-  const backup = await writeBackup(token, driveId, satKey, composed, savedAt, savedBy);
+  const backup = await inTurn(satKey, () => writeBackup(token, driveId, satKey, composed, savedAt, savedBy));
   composed._meta = {
     source: 'site', exists: true, path: dataPath(satKey), satKey,
     eTag: saved.eTag || null, fileName: `Site data · ${saved.name || satKey + '.json'}`,
@@ -465,34 +501,34 @@ export async function createSeason(year, roster, { onProgress = () => {} } = {})
   const existing = await listStoreWeeks([...new Set(sats.map(s => s.slice(0, 4)))]);
   const todo = sats.filter(s => !existing.has(s));
   let done = 0, failed = [];
+  const behind = [];
   onProgress({ done, total: todo.length });
   await inBatches(todo, 3, async sat => {
-    try { await saveStoreWeek(sat, composeWeek(sat, roster), { exists: false, roster }); }
+    try {
+      const { backup } = await saveStoreWeek(sat, composeWeek(sat, roster), { exists: false, roster });
+      if (!backup.ok) behind.push({ satKey: sat, error: backup.error });
+    }
     catch (e) { if (!e.conflict) failed.push(`${sat}: ${e.message}`); }
     onProgress({ done: ++done, total: todo.length });
   });
-  return { created: todo.length - failed.length, skipped: existing.size, failed };
+  return { created: todo.length - failed.length, skipped: existing.size, failed, behind };
 }
 
 // After a roster change: rewrite the backup log books of existing weeks
 // (from `fromSat` on) so they show the new roster. Week data is untouched.
 export async function rebuildBackups(fromSat, roster, { onProgress = () => {} } = {}) {
-  const token = await writeToken();
-  const driveId = await resolveDrive(token);
   const years = [fromSat.slice(0, 4), String(+fromSat.slice(0, 4) + 1)];
   const sats = [...await listStoreWeeks(years)].filter(s => s >= fromSat).sort();
-  let done = 0; const failed = [];
+  let done = 0; const failed = [], behind = [];
   onProgress({ done, total: sats.length });
   await inBatches(sats, 3, async sat => {
-    try {
-      const r = await readJson(dataPath(sat));
-      const composed = composeWeek(sat, roster, r?.data?.days || {});
-      const b = await writeBackup(token, driveId, sat, composed, r?.data?.savedAt || new Date().toISOString(), r?.data?.savedBy || '');
-      if (!b.ok) failed.push(`${sat}: ${b.error}`);
-    } catch (e) { failed.push(`${sat}: ${e.message}`); }
+    let error = null;
+    try { const b = await refreshBackup(sat, roster); if (!b.ok) error = b.error; }
+    catch (e) { error = e.message; }
+    if (error) { failed.push(`${sat}: ${error}`); behind.push({ satKey: sat, error }); }
     onProgress({ done: ++done, total: sats.length });
   });
-  return { total: sats.length, failed };
+  return { total: sats.length, failed, behind };
 }
 
 // ============================================================
