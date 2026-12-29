@@ -60,8 +60,8 @@ export function BackupBanner({ stale, onRetry, busy, labelOf }) {
 export function SaveStatus({ state }) {
   if (!state) return null;
   const time = state.at ? new Date(state.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
-  if (state.status === 'rebuilding') return <span role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: A.label2 }}><Spinner size={13} />Roster saved · updating backup sheets {state.done}/{state.total}…</span>;
-  if (state.status === 'rebuilt') return <span role="status" style={{ fontSize: 13, color: state.failed?.length ? SYS.orange : A.label2 }}>Roster saved for every week{state.total ? ` · ${state.total - (state.failed?.length || 0)} backup sheets updated` : ''}{state.failed?.length ? ` · ${state.failed.length} couldn’t be written (${state.failed[0]})` : ''}</span>;
+  if (state.status === 'rebuilding') return <span role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: A.label2 }}><Spinner size={13} />{state.manual ? 'Updating' : 'Roster saved · updating'} backup sheets {state.done}/{state.total}…</span>;
+  if (state.status === 'rebuilt') return <span role="status" style={{ fontSize: 13, color: state.failed?.length ? SYS.orange : A.label2 }}>{state.manual ? 'Backup Excel files' : 'Roster saved for every week'}{state.total ? ` · ${state.total - (state.failed?.length || 0)} backup sheets updated` : ''}{state.failed?.length ? ` · ${state.failed.length} couldn’t be written (${state.failed[0]})` : ''}</span>;
   if (state.status === 'copying') return <span role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: A.label2 }}><Spinner size={13} />Saved · backing up and copying to other weeks {state.done}/{state.total}…</span>;
   if (state.status === 'copied') return <span role="status" style={{ fontSize: 13, color: state.failed?.length ? SYS.orange : A.label2 }}>Saved {time} · copied to {state.total - (state.failed?.length || 0)} other {state.total === 1 ? 'week' : 'weeks'}{state.failed?.length ? ` · ${state.failed.length} not copied (${state.failed[0]})` : ''}</span>;
   if (state.status === 'series') return <span role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: A.label2 }}><Spinner size={13} />Backing up and updating weeks {state.done}/{state.total}…</span>;
@@ -73,7 +73,7 @@ export function SaveStatus({ state }) {
 }
 
 // ── Season panel (Month tab): create every week of a year ────
-export function SeasonPanel({ year, status, onCreate, onCheck }) {
+export function SeasonPanel({ year, status, onCreate, onCheck, onRewrite, rewriting }) {
   useEffect(() => { onCheck?.(); }, [year]);
   const st = status || {};
   const busy = st.state === 'creating';
@@ -94,6 +94,9 @@ export function SeasonPanel({ year, status, onCreate, onCheck }) {
           {st.failed?.length ? <span style={{ color: SYS.orange }}> {st.failed.length} couldn’t be created ({st.failed[0]}).</span> : null}
         </div>
       </div>
+      {st.existing > 0 && (
+        <GrayButton onClick={onRewrite} disabled={busy || rewriting}>Update backup Excel files</GrayButton>
+      )}
       {!complete && st.total != null && (
         <FilledButton onClick={onCreate} disabled={busy}>{busy ? <><Spinner size={14} color="#fff" />Creating…</> : `Create all ${year} weeks`}</FilledButton>
       )}
@@ -219,7 +222,7 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
           <textarea value={form.internalNotes} onChange={e => set({ internalNotes: e.target.value })} rows={isMobile ? 6 : 14} aria-label="Internal notes"
             placeholder={'Office only — billing, costing, PM follow-ups, anything the crew shouldn’t get…'}
             className="ap-search ap-focus" style={{ ...fieldStyle, height: 'auto', padding: '12px', lineHeight: 1.5, resize: 'vertical', background: tint(SYS.yellow, 0.08) }} />
-          <SectionFooter>Schedule notes for the office. Never sent to Teams and never shown on the TV.</SectionFooter>
+          <SectionFooter>Schedule notes for the office. Never sent to Teams and never shown on the TV. Has its own column on each day of the backup log book.</SectionFooter>
           </div>
         </div>
       )}

@@ -335,9 +335,10 @@ function cellVal(sheet, ref) {
   return cell.v;
 }
 
-// The website's backup log books keep scope notes, internal notes and the
-// costed mark on a "Job Notes" tab (Day, Date, #, Customer, Status, Scope,
-// Internal). Put them back on their jobs.
+// The website's backup log books keep scope notes and the costed mark on a
+// "Job Notes" tab (Day, Date, #, Customer, Status, Scope). Put them back on
+// their jobs. Older backups also have internal notes there (column G); newer
+// ones have them in their own column on each day tab.
 function readJobNotesTab(sheet, data) {
   if (!sheet) return;
   for (let r = 2; r <= 1000; r++) {
@@ -407,7 +408,14 @@ function jobRowCancelled(styleSheet, rowNum) {
   }
 }
 
+// Website backups with an "Internal notes" column (Q) on the day tabs have
+// the roster one column to the right of the hand-kept layout.
+function hasInternalColumn(sheet) {
+  return /^internal\s*notes/i.test(String(cellVal(sheet, 'Q4') ?? '').trim());
+}
+
 function parseDaySheet(sheet, dayName, styleSheet) {
+  const internalCol = hasInternalColumn(sheet);
   // Get date from K2
   const dateVal = cellVal(sheet, 'K2');
   let dateStr = null;
@@ -478,7 +486,17 @@ function parseDaySheet(sheet, dayName, styleSheet) {
       if (v === 'y' || v === 'n') { if (jobFolder == null) jobFolder = v; }
     }
 
+    // Internal notes: keep the line breaks as typed
+    const internal = [];
+    if (internalCol) {
+      for (let r = row; r <= crewEnd; r++) {
+        const t = String(cellVal(sheet, `Q${r}`) ?? '').replace(/\r\n?/g, '\n').trim();
+        if (t) internal.push(t);
+      }
+    }
+
     jobs.push({
+      ...(internal.length && { internalNotes: internal.join('\n') }),
       num,
       customer: typeof customer === 'string' ? customer.trim() : String(customer),
       poJob: poJob != null ? String(poJob).trim() : null,
@@ -503,7 +521,7 @@ function parseDaySheet(sheet, dayName, styleSheet) {
   // the region instead of hardcoding rows. Falls back to the fixed layout
   // if styles are unavailable.
   let crews, pools, unavailable, unassigned;
-  const grid = styleSheet ? buildRosterGrid(styleSheet) : null;
+  const grid = styleSheet ? buildRosterGrid(styleSheet, internalCol ? 1 : 0) : null;
   if (grid && Object.values(grid).some(c => c.bold)) {
     ({ crews, pools, unavailable, unassigned } = parseRosterFromGrid(grid));
   } else {
@@ -537,14 +555,15 @@ function exVal(v) {
   return v;
 }
 
-// grid["col,row"] = { text, bold } for the roster region
-function buildRosterGrid(styleSheet) {
+// grid["col,row"] = { text, bold } for the roster region. `shift` is how many
+// columns right of the hand-kept layout the roster sits; keys stay Q–Z.
+function buildRosterGrid(styleSheet, shift = 0) {
   const grid = {};
   try {
     for (let r = ROSTER_ROW_MIN; r <= ROSTER_ROW_MAX; r++) {
       const row = styleSheet.getRow(r);
       for (let c = ROSTER_COL_MIN; c <= ROSTER_COL_MAX; c++) {
-        const cell = row.getCell(c);
+        const cell = row.getCell(c + shift);
         // Merged cells mirror the master's value into every constituent cell;
         // only keep the master so merged headers don't appear multiple times.
         if (cell.isMerged && cell.master && cell.master.address !== cell.address) continue;

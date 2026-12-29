@@ -684,6 +684,20 @@ export default function App(){
   }
 
 
+  // Rewrite the backup Excel of every saved week from this one on, so files
+  // written before a layout change get the new layout.
+  async function rewriteBackups(){
+    try{
+      const m=await ensureMaster();
+      const nowSat=thisWeekSat();
+      setSaveState({status:"rebuilding",manual:true,done:0,total:0});
+      const r=await rebuildBackups(nowSat>STORE_START_SAT?nowSat:STORE_START_SAT,m.roster,{onProgress:p=>setSaveState({status:"rebuilding",manual:true,...p})});
+      r.behind.forEach(b=>noteBackup(b.satKey,b.error));
+      setSaveState({status:"rebuilt",manual:true,total:r.total,failed:r.failed});
+    }catch(e){ setSaveState({status:"rebuilt",manual:true,total:0,failed:[e.message]}); }
+  }
+
+
   const fetchingRef=useRef(new Set());
   const attemptedRef=useRef(new Set());
   async function fetchWeek(satKey,opts={}){
@@ -1000,7 +1014,8 @@ export default function App(){
                 {activeTab==="week"&&<WeekTab data={data} selectedDay={selectedDay} isMobile={isMobile} onSelectDay={d=>{setSelectedDay(d);setActiveTab("schedule");setSearch(st=>({...st,scope:"day",fromMonth:false}));}}/>}
                 {activeTab==="month"&&<MonthTab weeksCache={weeksCache} weekStatus={weekStatus} monthCursor={monthCursor} setMonthCursor={setMonthCursor} onPickDay={pickCalendarDay} mode={mode} requestWeek={fetchWeek} isMobile={isMobile} onSearchMonth={searchMonth} focus={focus} onJumpDate={jumpToDate} onToday={goToToday}
                   seasonPanel={mode==="live"&&monthCursor.getFullYear()>=+STORE_START_SAT.slice(0,4)?<SeasonPanel year={monthCursor.getFullYear()} status={seasonStatus[monthCursor.getFullYear()]}
-                    onCheck={()=>checkSeason(monthCursor.getFullYear())} onCreate={()=>createAllWeeks(monthCursor.getFullYear())}/>:null}/>}
+                    onCheck={()=>checkSeason(monthCursor.getFullYear())} onCreate={()=>createAllWeeks(monthCursor.getFullYear())}
+                    onRewrite={rewriteBackups} rewriting={saveState?.status==="rebuilding"}/>:null}/>}
                 {activeTab==="people"&&<Suspense fallback={<PanelFallback/>}>
                   <ProfilesPanel weekData={data} onStoreChange={setProfiles} siteRoster={master?.exists?master.roster:null} loadSiteRoster={loadSiteRoster} onSaveRoster={editRoster} onForemen={addForemanCrews}/>
                 </Suspense>}
