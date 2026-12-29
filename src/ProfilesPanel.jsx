@@ -1,9 +1,10 @@
 import { SITE } from './siteConfig.js';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   loadProfiles, saveProfiles, emptyStore, collectRosterNames, mergeRosterNames,
   upsertProfile, removeProfile, blankProfile, validateProfile, formatPhone,
   profileCompleteness, rosterKey, ROLES, ROLE_LABEL, isHidden, rosterPlace, placeOnRoster,
+  foremanNames, newForemen, giveForemenCrews,
 } from './profiles.js';
 import { snapshotFile } from './weekStore.js';
 import { SYS } from './scheduleUtils.js';
@@ -34,7 +35,7 @@ function Field({ label, hint, error, children, wide }) {
 const POOL_LABEL = { laborers: 'Laborers', drivers: 'Drivers', extra: 'Extra' };
 
 // Put someone on a crew or pool of the site roster (every week from 2027)
-function CrewField({ name, roster, onSaveRoster }) {
+function CrewField({ name, isForeman, roster, onSaveRoster }) {
   const current = rosterPlace(roster, name);
   const [place, setPlace] = useState(current);
   const [busy, setBusy] = useState(false);
@@ -49,7 +50,7 @@ function CrewField({ name, roster, onSaveRoster }) {
   const save = async () => {
     setBusy(true); setMsg(null);
     let res;
-    try { res = await onSaveRoster(placeOnRoster(roster, name, place)); } catch (e) { res = e.message; }
+    try { res = await onSaveRoster(place === 'own' ? giveForemenCrews(roster, [name]).roster : placeOnRoster(roster, name, place)); } catch (e) { res = e.message; }
     setBusy(false);
     setMsg(res === true ? { ok: true, t: place ? 'Saved to the roster for every week.' : 'Taken off the roster.' } : { ok: false, t: String(res) });
   };
@@ -58,6 +59,7 @@ function CrewField({ name, roster, onSaveRoster }) {
       <div style={{ display: 'flex', gap: 6, maxWidth: 460 }}>
         <SelectField value={place} onChange={setPlace} ariaLabel="Crew" style={{ flex: 1 }}>
           <option value="">Not on the roster</option>
+          {isForeman && <option value="own">A new crew they lead</option>}
           {(roster.crews || []).map(c => <option key={c.foreman} value={`crew:${c.foreman}`}>{c.foreman}’s crew</option>)}
           {Object.keys(POOL_LABEL).map(p => <option key={p} value={`pool:${p}`}>{POOL_LABEL[p]} pool</option>)}
           <option value="unassigned">Unassigned</option>
@@ -93,7 +95,7 @@ function Editor({ profile, rosterInfo, onSave, onCancel, onDelete, roster, onSav
         <Field label="Other spellings" hint="Separate with commas — for job-row spellings that don’t match.">
           <TextInput value={(draft.aliases || []).join(', ')} placeholder="Nicknames or other spellings" onChange={v => set('aliases', v.split(',').map(x => x.trim()).filter(Boolean))} />
         </Field>
-        {onSaveRoster && <CrewField name={draft.rosterName} roster={roster} onSaveRoster={onSaveRoster} />}
+        {onSaveRoster && <CrewField name={draft.rosterName} isForeman={draft.role === 'foreman'} roster={roster} onSaveRoster={onSaveRoster} />}
         <Field label="Notes" wide><TextInput value={draft.notes} onChange={v => set('notes', v)} /></Field>
       </div>
 
@@ -117,7 +119,8 @@ function Editor({ profile, rosterInfo, onSave, onCancel, onDelete, roster, onSav
   );
 }
 
-export default function ProfilesPanel({ weekData, onClose, onStoreChange, siteRoster, loadSiteRoster, onSaveRoster }) {
+export default function ProfilesPanel({ weekData, onClose, onStoreChange, siteRoster, loadSiteRoster, onSaveRoster, onForemen }) {
+  const savedStore = useRef(emptyStore()); // as last read from or written to SharePoint
   const [store, setStore] = useState(emptyStore());
   const [status, setStatus] = useState('loading');
   const [error, setError] = useState(null);
@@ -142,6 +145,7 @@ export default function ProfilesPanel({ weekData, onClose, onStoreChange, siteRo
       try {
         const loaded = await loadProfiles();
         if (!alive) return;
+        savedStore.current = loaded;
         setStore(loaded);
         setStatus('ready');
         onStoreChange?.(loaded);
@@ -207,6 +211,11 @@ export default function ProfilesPanel({ weekData, onClose, onStoreChange, siteRo
       const saved = await saveProfiles(store);
       setStore(saved); setDirty(false); setStatus('ready');
       onStoreChange?.(saved);
+      const fresh = newForemen(savedStore.current, saved);
+      savedStore.current = saved;
+      const { added = [], error: crewError } = await onForemen?.(fresh, foremanNames(saved)) || {};
+      if (crewError) setError(`Profiles saved, but the new crew wasn’t added: ${crewError}`);
+      else if (added.length) setNotice(`${added.join(', ')} now ${added.length === 1 ? 'leads a new crew' : 'each lead a new crew'}.`);
     } catch (e) {
       setError(e.message);
       setStatus('ready');
@@ -217,6 +226,7 @@ export default function ProfilesPanel({ weekData, onClose, onStoreChange, siteRo
     setStatus('loading'); setError(null);
     try {
       const loaded = await loadProfiles();
+      savedStore.current = loaded;
       setStore(loaded); setDirty(false); setStatus('ready');
       onStoreChange?.(loaded);
     } catch (e) { setError(e.message); setStatus('error'); }
