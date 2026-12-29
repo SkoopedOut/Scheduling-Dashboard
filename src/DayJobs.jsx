@@ -12,6 +12,7 @@ import {
 import { A, tint, Icon, Capsule, PMBadge, FolderIcon, Group, SectionHeader, SectionFooter, Highlight, TintedButton } from './ui/apple.jsx';
 import { HelpDot } from './ui/Tooltip.jsx';
 import { SITE, overtimeText } from './siteConfig.js';
+import { repeatFolderIds } from './jobSeries.js';
 
 // ── Crew chips ───────────────────────────────────────────────
 export function CrewChips({ crew, isForeman, colorOf, roleOf, multiCounts, hlPerson, togglePerson, movedCrew, q, size = 'md' }) {
@@ -201,7 +202,10 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
   const allCosted = activeAll.filter(j => j.costed).length;
   const uniqueCrew = new Set(activeAll.flatMap(j => (j.crew || []).filter(n => !isNonPerson(n)).map(canonicalName))).size;
   const totalTrucks = activeAll.filter(j => hasTruck(j.trucks)).length;
-  const foldersNeeded = activeAll.filter(j => (j.jobFolder || '') === 'y').length;
+  // A job still marked Needed on a later day of the same run is shown with no folder flag
+  const repeatIds = repeatFolderIds(weeksCache);
+  const folderOf = j => (j.jobFolder === 'y' && repeatIds.has(j.id) ? '' : (j.jobFolder || ''));
+  const foldersNeeded = activeAll.filter(j => folderOf(j) === 'y').length;
   const foldersDone = activeAll.filter(j => { const v = j.jobFolder || ''; return v === 'sm' || v === 'sm-half'; }).length;
   const allOT = activeAll.filter(j => isOvertimeStart(j.onsiteTime)).length;
   const allCancelled = jobs.length - activeAll.length;
@@ -212,7 +216,7 @@ export default function DayJobs({ dayData, flashedJobs, weeksCache, curSatKey, q
     { key: 'x', title: 'Cancelled', note: 'Struck through in the log book', jobs: cancelledJobs },
   ].filter(s => s.jobs.length);
 
-  const rowProps = { dayData, flashedJobs, newIds, movedCrew, multiCounts, hlPerson, togglePerson, isForeman, colorOf, roleOf, q, onEditJob };
+  const rowProps = { folderOf, dayData, flashedJobs, newIds, movedCrew, multiCounts, hlPerson, togglePerson, isForeman, colorOf, roleOf, q, onEditJob };
 
   return (
     <div>
@@ -384,7 +388,7 @@ function JobRow({ job, first, ...p }) {
       <td style={{ ...td, textAlign: 'center' }}><PMBadge initials={job.calledIn} />{job.crewTold && <div><GuysKnow /></div>}</td>
       <td style={{ ...td, paddingRight: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <FolderIcon val={job.jobFolder} />
+          <FolderIcon val={p.folderOf(job)} />
           {p.onEditJob && <EditButton onClick={() => p.onEditJob(job)} label={`Edit #${job.num} ${job.customer}`} />}
         </div>
       </td>
@@ -410,7 +414,7 @@ function JobCell({ job, first, ...p }) {
           {s.isCosted && <Capsule color={SYS.green} size={10}>Job costed</Capsule>}
           {s.isCancelled && <Capsule color={SYS.red} size={10}>Cancelled</Capsule>}
           <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
-            {(job.jobFolder || '') !== '' && (job.jobFolder || '') !== 'n' && <FolderIcon val={job.jobFolder} />}
+            {p.folderOf(job) !== '' && p.folderOf(job) !== 'n' && <FolderIcon val={p.folderOf(job)} />}
             <PMBadge initials={job.calledIn} size="sm" />
             {job.crewTold && <GuysKnow />}
             {p.onEditJob && <EditButton onClick={() => p.onEditJob(job)} label={`Edit #${job.num} ${job.customer}`} />}
