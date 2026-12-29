@@ -1,5 +1,6 @@
 import { getTokenForScopes } from './auth.js';
 import { profileFor, cleanJobCrewName, personLabel } from './profiles.js';
+import { SITE } from './siteConfig.js';
 
 // ============================================================
 // Send schedule messages to Teams as the signed-in scheduler.
@@ -72,6 +73,39 @@ async function resolveUserId(email, token, cache) {
   }
 }
 
+// The job's PM(s), from the "Called in" initials ("D", "JE", "D/R").
+export function jobPms(job) {
+  const codes = String(job.calledIn || '').toUpperCase().split(/[\s/,&+]+/).filter(Boolean);
+  return [...new Set(codes)].map(code => {
+    const pm = SITE.pms.find(p => p.initials === code);
+    return { code, name: `${pm?.name || `PM ${code}`}${pm?.name ? ' (PM)' : ''}`, email: pm?.email?.trim() || '' };
+  });
+}
+
+// Everyone a job's message goes to: the crew plus the job's PM.
+export function jobSendList(job, profiles) {
+  const { recipients, missing } = jobRecipients(job, profiles);
+  const list = [...recipients];
+  const noPmEmail = [];
+  for (const pm of jobPms(job)) {
+    if (!pm.email) noPmEmail.push(pm);
+    else if (!list.some(r => r.email.toLowerCase() === pm.email.toLowerCase())) list.push({ email: pm.email, name: pm.name, isPm: true });
+  }
+  return { recipients: list, missing, noPmEmail };
+}
+
+// "Guys know" is about the crew only, so a PM never counts for or against it.
+// Every crew member with an email must have been sent to and found in Teams.
+// An edited send list (edited = true) may cover people who have no profile.
+export function crewReached(job, profiles, sentTo, unresolved = [], edited = false) {
+  const { recipients: crew, missing } = jobRecipients(job, profiles);
+  const pmOnly = new Set(jobSendList(job, profiles).recipients.filter(r => r.isPm).map(r => r.email.toLowerCase()));
+  const bad = new Set(unresolved.map(u => u.email.toLowerCase()));
+  const got = new Set(sentTo.map(r => r.email.toLowerCase()).filter(e => !bad.has(e) && !pmOnly.has(e)));
+  if (!got.size || (!edited && missing.length)) return false;
+  return crew.every(c => got.has(c.email.toLowerCase()));
+}
+
 // From a job, gather { email, name } for each crew member that has a profile
 // with a Teams email. Returns { recipients, missing } where missing lists
 // names we couldn't resolve (no profile, or profile without an email).
@@ -111,7 +145,7 @@ export async function sendJobChat(job, message, profiles, opts = {}) {
   const token = await getTokenForScopes(TEAMS_SCOPES);
   const cache = new Map();
 
-  const fromCrew = jobRecipients(job, profiles);
+  const fromCrew = jobSendList(job, profiles);
   const recipients = opts.recipients || fromCrew.recipients;
   const missing = opts.recipients ? [] : fromCrew.missing;
   if (recipients.length === 0) {

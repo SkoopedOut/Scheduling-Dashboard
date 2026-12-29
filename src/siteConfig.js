@@ -51,12 +51,13 @@ export const SITE_DEFAULTS = {
   // Who makes job folders (the "SM" marks in the log book's folder column)
   folderOwner: { initials: 'SM', name: 'Stephanie MacFarland', short: 'Stephanie' },
   // Initials used in the log book's "Called in" column. Names are optional.
+  // A PM with a Teams email gets the Teams send for the jobs they called in.
   pms: [
-    { initials: 'D', name: '', color: 'blue' },
-    { initials: 'R', name: '', color: 'orange' },
-    { initials: 'G', name: '', color: 'green' },
-    { initials: 'J', name: '', color: 'purple' },
-    { initials: 'JE', name: '', color: 'pink' },
+    { initials: 'D', name: '', email: '', color: 'blue' },
+    { initials: 'R', name: '', email: '', color: 'orange' },
+    { initials: 'G', name: '', email: '', color: 'green' },
+    { initials: 'J', name: '', email: '', color: 'purple' },
+    { initials: 'JE', name: '', email: '', color: 'pink' },
   ],
   // Foremen in the order crews are listed, each with a color
   foremen: [
@@ -95,7 +96,7 @@ export function cleanSettings(raw) {
   const str = (v, def) => (typeof v === 'string' && v.trim() ? v.trim() : def);
   const color = (v, i) => (COLOR_NAMES.includes(v) ? v : COLOR_NAMES[i % COLOR_NAMES.length]);
   const pms = Array.isArray(r.pms)
-    ? r.pms.filter(p => p && str(p.initials, '')).map((p, i) => ({ initials: str(p.initials, '').toUpperCase(), name: str(p.name, ''), color: color(p.color, i) }))
+    ? r.pms.filter(p => p && str(p.initials, '')).map((p, i) => ({ initials: str(p.initials, '').toUpperCase(), name: str(p.name, ''), email: str(p.email, ''), color: color(p.color, i) }))
     : clone(d.pms);
   const foremen = Array.isArray(r.foremen)
     ? r.foremen.filter(f => f && str(f.name, '')).map((f, i) => ({ name: str(f.name, ''), color: color(f.color, i) }))
