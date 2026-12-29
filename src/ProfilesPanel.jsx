@@ -119,7 +119,7 @@ function Editor({ profile, rosterInfo, onSave, onCancel, onDelete, roster, onSav
   );
 }
 
-export default function ProfilesPanel({ weekData, onClose, onStoreChange, siteRoster, loadSiteRoster, onSaveRoster, onForemen }) {
+export default function ProfilesPanel({ latest, weekData, onClose, onStoreChange, siteRoster, loadSiteRoster, onSaveRoster, onForemen }) {
   const savedStore = useRef(emptyStore()); // as last read from or written to SharePoint
   const [store, setStore] = useState(emptyStore());
   const [status, setStatus] = useState('loading');
@@ -157,6 +157,14 @@ export default function ProfilesPanel({ weekData, onClose, onStoreChange, siteRo
     })();
     return () => { alive = false; };
   }, []);
+
+  // Show profiles someone else just saved, unless an edit is under way here
+  useEffect(() => {
+    if (status !== 'ready' || dirty || editing !== null) return;
+    if (!latest?.eTag || latest.eTag === store.eTag) return;
+    savedStore.current = latest;
+    setStore(latest);
+  }, [latest?.eTag, status, dirty, editing]);
 
   const addMissing = () => {
     const { store: next, added } = mergeRosterNames(store, rosterNames);
