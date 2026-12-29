@@ -28,5 +28,6 @@ export function diffJobFields(oj, nj) {
   const removed = [...oldCrew].filter(n => !newCrew.has(n));
   if (added.length) parts.push(`+ ${added.join(", ")}`);
   if (removed.length) parts.push(`− ${removed.join(", ")}`);
+  if (!added.length && !removed.length && (oj.crew || []).join("\n") !== (nj.crew || []).join("\n")) parts.push(`Crew order → ${(nj.crew || []).join(", ")}`);
   return parts;
 }
