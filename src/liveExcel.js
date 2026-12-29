@@ -14,9 +14,13 @@ import ExcelJS from 'exceljs';
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
 const RED = 'FFFF0000';
-const MAX_COL = 26; // Z
+const MAX_COL = 27; // AA
 
-const colName = c => String.fromCharCode(64 + c);
+const colName = c => (c > 26 ? colName(Math.floor((c - 1) / 26)) : '') + String.fromCharCode(65 + ((c - 1) % 26));
+// ExcelJS drops a width of 9, its default
+const widthOf = (ws, c) => ws.getColumn(c).width ?? 9;
+// Column width in characters -> points, which the workbook API takes
+const points = w => Math.floor(w * 7 + 5) * 0.75;
 const isFollower = cell => cell.isMerged && cell.master.address !== cell.address;
 const hex = argb => `#${String(argb).slice(-6)}`;
 
@@ -53,6 +57,11 @@ function runs(cells) {
 // (for formatting), `values` the live cell values, `after` what we want.
 export function sheetOps(before, values, after) {
   const ops = { unmerge: [], write: [], merge: [], style: [] };
+  // A file written with an older layout needs its columns resized
+  for (let c = 1; before && c <= MAX_COL; c++) {
+    const w = widthOf(after, c);
+    if (Math.abs(w - widthOf(before, c)) > 1) ops.style.push({ method: 'PATCH', address: `${colName(c)}1`, action: '/format', body: { columnWidth: points(w) } });
+  }
   const oldMerges = new Set(before?.model.merges || []), newMerges = new Set(after.model.merges || []);
   for (const m of oldMerges) if (!newMerges.has(m)) ops.unmerge.push({ method: 'POST', address: m, action: '/unmerge' });
   for (const m of newMerges) if (!oldMerges.has(m)) ops.merge.push({ method: 'POST', address: m, action: '/merge', body: { across: false } });
@@ -75,7 +84,7 @@ export function sheetOps(before, values, after) {
       // its own way, so only touch cells whose content actually changed.
       if (isFollower(next)) continue; // merged cells take the first cell's format
       const unstruck = b.strike && !a.strike; // formats have to be cleared to remove it
-      const restyle = unstruck || marked || (rewritten && value !== '');
+      const restyle = unstruck || marked || (value !== '' && (rewritten || a.bold !== b.bold));
       const patch = (action, body) => ops.style.push({ method: 'PATCH', address, action, body });
       if (unstruck) ops.style.push({ method: 'POST', address, action: '/clear', body: { applyTo: 'Formats' } });
       if (restyle) {
@@ -138,7 +147,7 @@ export async function updateOpenWorkbook(token, driveId, itemId, buf) {
       const old = before.getWorksheet(ws.name);
       if (!old) await call('POST', `${item}/workbook/worksheets/add`, { name: ws.name });
       const rows = Math.max(ws.rowCount, old?.rowCount || 0, 1);
-      const { values } = await call('GET', `${sheet}/range(address='A1:Z${rows}')?$select=values`);
+      const { values } = await call('GET', `${sheet}/range(address='A1:AA${rows}')?$select=values`);
       for (const op of sheetOps(old, values, ws)) await call(op.method, `${sheet}/range(address='${op.address}')${op.action}`, op.body);
     }
   } finally {

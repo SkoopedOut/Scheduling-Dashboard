@@ -398,8 +398,8 @@ export async function refreshBackup(satKey, roster) {
 }
 
 // Backup log books written before this moment are rewritten when their week is
-// opened (the folder rule above changed what they contain)
-const BACKUP_RULES_DATE = Date.parse('2026-12-29T19:00:00Z');
+// opened (folder rule above, then internal notes getting their own column)
+const BACKUP_RULES_DATE = Date.parse('2026-12-29T21:00:00Z');
 
 // True when the week was saved after its backup log book was last written
 export async function backupIsBehind(satKey) {
@@ -582,16 +582,19 @@ export async function rebuildBackups(fromSat, roster, { onProgress = () => {} } 
 //   Jobs   two-row blocks from row 6 (A num, B customer, C PO, D location,
 //          E onsite, F trucks, G men, H–L crew, M called in,
 //          N folder — y on the job row, SM / SM Half on the row below,
-//          O trash, P driver / W-H arrival). Struck through = cancelled.
-//   Roster S/U/W/Y name columns with T/V/X/Z qual. Bold = foreman or
+//          O trash, P driver / W-H arrival, Q internal notes).
+//          Struck through = cancelled.
+//   Roster T/V/X/Z name columns with U/W/Y/AA qual. Bold = foreman or
 //          pool header. Names directly above a foreman = out that day;
-//          struck names = crossed out. Loose names in Q = unassigned.
+//          struck names = crossed out. Loose names in R = unassigned.
+//          (Log books without the internal notes column have the roster
+//          one column to the left.)
 // ============================================================
 const BLUE = 'FF0070C0';
 const GREEN = 'FF00B050';
 const thin = { style: 'thin', color: { argb: 'FF808080' } };
 const border = { top: thin, left: thin, bottom: thin, right: thin };
-const NAME_COLS = [19, 21, 23, 25]; // S U W Y
+const NAME_COLS = [20, 22, 24, 26]; // T V X Z
 const JOB_SLOTS = 15;
 const MAX_CREW_PER_ROW = 5;
 
@@ -609,16 +612,17 @@ export async function buildBackupWorkbook(satKey, week, { savedAt = new Date().t
   wb.created = new Date(savedAt);
   for (const dayName of DAYS) writeDaySheet(wb.addWorksheet(dayName), week[dayName] || emptyDay(dayName, null));
 
-  // Job notes, one row per job that has any (scope notes, internal notes, status)
+  // Job notes, one row per job that has scope notes or is costed. Internal
+  // notes have their own column on each day tab.
   const notesRows = [];
   for (const dayName of DAYS) for (const [num, j] of jobSlots(week[dayName]?.jobs)) {
-    if (j.notes || j.internalNotes || j.costed) notesRows.push([dayName, week[dayName].date, num, j.customer, j.costed ? 'Job costed' : j.cancelled ? 'Cancelled' : '', j.notes || '', j.internalNotes || '']);
+    if (j.notes || j.costed) notesRows.push([dayName, week[dayName].date, num, j.customer, j.costed ? 'Job costed' : j.cancelled ? 'Cancelled' : '', j.notes || '']);
   }
   const ns = wb.addWorksheet('Job Notes');
-  ns.columns = [{ header: 'Day', width: 12 }, { header: 'Date', width: 12 }, { header: '#', width: 5 }, { header: 'Customer / job', width: 30 }, { header: 'Status', width: 12 }, { header: 'Scope / job notes', width: 70 }, { header: 'Internal notes (office only)', width: 60 }];
+  ns.columns = [{ header: 'Day', width: 12 }, { header: 'Date', width: 12 }, { header: '#', width: 5 }, { header: 'Customer / job', width: 30 }, { header: 'Status', width: 12 }, { header: 'Scope / job notes', width: 70 }];
   ns.getRow(1).font = { name: 'Calibri', size: 11, bold: true };
   if (notesRows.length) notesRows.forEach(r => { const row = ns.addRow(r); row.alignment = { wrapText: true, vertical: 'top' }; });
-  else ns.addRow(['', '', '', 'No job notes this week', '', '', '']);
+  else ns.addRow(['', '', '', 'No job notes this week', '', '']);
 
   const about = wb.addWorksheet('About this file');
   about.getColumn(1).width = 100;
@@ -650,7 +654,7 @@ function wrappedLines(text, width) {
 }
 
 function writeDaySheet(ws, d) {
-  const widths = { A: 4.5, B: 24, C: 15.8, D: 26, E: 9, F: 9, G: 7, H: 10, I: 10, J: 10, K: 10, L: 10, M: 10, N: 9, O: 12, P: 16, Q: 10, R: 3, S: 11, T: 4, U: 11, V: 4, W: 11, X: 9, Y: 11, Z: 4 };
+  const widths = { A: 4.5, B: 24, C: 15.8, D: 26, E: 9, F: 9, G: 7, H: 10, I: 10, J: 10, K: 10, L: 10, M: 10, N: 9, O: 12, P: 16, Q: 32, R: 10, S: 3, T: 11, U: 4, V: 11, W: 4, X: 11, Y: 9, Z: 11, AA: 4 };
   for (const [k, w] of Object.entries(widths)) ws.getColumn(k).width = w;
   ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1 };
   const base = { name: 'Calibri', size: 11 };
@@ -675,7 +679,7 @@ function writeDaySheet(ws, d) {
   }
   ws.getRow(3).height = 6;
   ws.getRow(4).height = 48;
-  const heads = { A: '#', B: 'CUSTOMER / JOB NAME', C: 'CUST. PO# / JOB#', D: 'JOB LOCATION / ADDRESS', E: 'ONSITE TIME', F: 'Trucks', G: '# OF MEN', H: 'CREW', M: 'Called in & Guys know', N: 'Job folder', O: 'How much trash is coming back', P: 'Truck driver emptying truck & est. W/H arrival time' };
+  const heads = { A: '#', B: 'CUSTOMER / JOB NAME', C: 'CUST. PO# / JOB#', D: 'JOB LOCATION / ADDRESS', E: 'ONSITE TIME', F: 'Trucks', G: '# OF MEN', H: 'CREW', M: 'Called in & Guys know', N: 'Job folder', O: 'How much trash is coming back', P: 'Truck driver emptying truck & est. W/H arrival time', Q: 'INTERNAL NOTES (office only)' };
   for (const [col, t] of Object.entries(heads)) {
     set(`${col}4`, t, { bold: true, size: 10 }, { alignment: { horizontal: 'center', vertical: 'middle', wrapText: true }, border: { bottom: { style: 'double' } } });
   }
@@ -695,7 +699,7 @@ function writeDaySheet(ws, d) {
     const height = Math.max(2, Math.ceil(crew.length / MAX_CREW_PER_ROW));
     const end = row + height - 1;
     // Make the block tall enough that long text isn't cut off
-    const lines = Math.max(...[['customer', 'B'], ['location', 'D'], ['trucks', 'F'], ['trash', 'O'], ['driverReturn', 'P']]
+    const lines = Math.max(...[['customer', 'B'], ['location', 'D'], ['trucks', 'F'], ['trash', 'O'], ['driverReturn', 'P'], ['internalNotes', 'Q']]
       .map(([k, col]) => wrappedLines(j?.[k], widths[col])));
     const rowHeight = Math.max(23.15, Math.ceil((lines * 15) / height));
     for (let r = row; r <= end; r++) ws.getRow(r).height = rowHeight;
@@ -729,8 +733,9 @@ function writeDaySheet(ws, d) {
       if (j.crewTold) set(`M${row + 1}`, 'x', {}, { alignment: { horizontal: 'center', vertical: 'middle' } });
       if (j.trash) set(`O${row}`, j.trash, {}, wrapMid);
       if (j.driverReturn) set(`P${row}`, j.driverReturn, {}, wrapMid);
+      if (j.internalNotes) set(`Q${row}`, String(j.internalNotes), { size: 10, strike }, { alignment: { horizontal: 'left', vertical: 'middle', wrapText: true } });
     }
-    for (const col of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'O', 'P']) {
+    for (const col of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'O', 'P', 'Q']) {
       if (end > row) ws.mergeCells(`${col}${row}:${col}${end}`);
       ws.getCell(`${col}${row}`).border = border;
     }
@@ -792,18 +797,18 @@ function writeRoster(ws, d, base) {
   // Pools
   const poolRow = Math.max(cursor, 21);
   const pools = d.pools || {};
-  put(19, poolRow, 'Laborers', { bold: true });
-  put(21, poolRow, 'DRIVERS', { bold: true });
-  put(23, poolRow, 'EXTRA', { bold: true });
+  put(20, poolRow, 'Laborers', { bold: true });
+  put(22, poolRow, 'DRIVERS', { bold: true });
+  put(24, poolRow, 'EXTRA', { bold: true });
   const struckIn = key => poolStruck.filter(u => u.pool === key);
   const lab = [...(pools.laborers || []).map(p => ({ name: p.name })), ...struckIn('laborers').map(u => ({ name: u.name, strike: true }))];
   const drv = [...(pools.drivers || []).map(p => ({ name: p.name })), ...struckIn('drivers').map(u => ({ name: u.name, strike: true }))];
   const ext = [...(pools.extra || []).map(p => ({ name: p.name })), ...struckIn('extra').map(u => ({ name: u.name, strike: true }))];
-  lab.forEach((p, i) => put(19, poolRow + 1 + i, p.name, { strike: !!p.strike }));
-  drv.forEach((p, i) => put(21, poolRow + 1 + i, p.name, { strike: !!p.strike }));
-  ext.forEach((p, i) => put(23 + (i % 3), poolRow + 1 + Math.floor(i / 3), p.name, { strike: !!p.strike }));
+  lab.forEach((p, i) => put(20, poolRow + 1 + i, p.name, { strike: !!p.strike }));
+  drv.forEach((p, i) => put(22, poolRow + 1 + i, p.name, { strike: !!p.strike }));
+  ext.forEach((p, i) => put(24 + (i % 3), poolRow + 1 + Math.floor(i / 3), p.name, { strike: !!p.strike }));
 
-  // Unassigned (and crossed-out people with no crew or pool) — loose in Q
+  // Unassigned (and crossed-out people with no crew or pool) — loose in R
   const loose = [...(d.unassigned || []).map(u => ({ name: u.name })), ...poolStruck.filter(u => !u.pool).map(u => ({ name: u.name, strike: true }))];
-  loose.forEach((u, i) => put(17, poolRow + 1 + i, u.name, { strike: !!u.strike }));
+  loose.forEach((u, i) => put(18, poolRow + 1 + i, u.name, { strike: !!u.strike }));
 }
