@@ -394,6 +394,37 @@ export function placeOnRoster(roster, name, place) {
   return r;
 }
 
+// ── Foremen and their crews ──────────────────────────────────
+// Everyone whose profile says Foreman
+export function foremanNames(store) {
+  return (store?.people || []).filter(p => p.role === 'foreman' && !isHidden(store, p.rosterName)).map(p => p.rosterName);
+}
+
+// Foremen whose role was set by hand since `before` was saved. Profiles made by
+// "Add everyone" have no updatedAt: an old log book's foreman isn't a new one.
+export function newForemen(before, after) {
+  const had = new Set(foremanNames(before).map(rosterKey));
+  return foremanNames(after).filter(n => !had.has(rosterKey(n)) && after.people.find(p => p.rosterName === n)?.updatedAt);
+}
+
+// A new crew led by each of `names` who doesn't lead one yet; they are moved
+// there from wherever they sat. Foremen left in Unassigned always get one.
+export function giveForemenCrews(roster, names = [], foremen = []) {
+  const loose = new Set((roster?.unassigned || []).map(m => rosterKey(m.name)));
+  let next = roster;
+  const added = [];
+  for (const raw of [...names, ...foremen.filter(n => loose.has(rosterKey(n)))]) {
+    const name = String(raw || '').trim();
+    if (!name || rosterPlace(next, name).startsWith('foreman:')) continue;
+    const all = [...(next?.crews || []).flatMap(c => c.members || []), ...Object.values(next?.pools || {}).flat()];
+    const qual = all.find(m => rosterKey(m.name) === rosterKey(name))?.qual || null;
+    next = placeOnRoster(next, name, '');
+    next.crews = [...(next.crews || []), { foreman: name, qual, members: [] }];
+    added.push(name);
+  }
+  return { roster: next, added };
+}
+
 // ── Validation ───────────────────────────────────────────────
 export function validateProfile(p) {
   const errors = {};

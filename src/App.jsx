@@ -1,7 +1,7 @@
 import { menCount } from './scheduleUtils.js';
 import { useState, useEffect, useRef, Fragment, lazy, Suspense } from 'react';
 import { initAuth, login, isConfigured } from './auth.js';
-import { emptyStore, loadProfiles } from './profiles.js';
+import { emptyStore, loadProfiles, foremanNames, giveForemenCrews } from './profiles.js';
 
 // Loaded on demand — these panels are only opened deliberately, so they
 // stay out of the initial bundle the TV/kiosk view has to download.
@@ -236,7 +236,13 @@ export default function App(){
     const f=settingsFile||{};
     try{
       const saved=await saveSettingsFile(next,{eTag:f.eTag,exists:!!f.exists});
+      const had=new Set(SITE.foremen.map(x=>rosterKey(x.name)));
+      const fresh=saved.settings.foremen.map(x=>x.name).filter(n=>!had.has(rosterKey(n)));
       applySettings(saved.settings); setSettingsFile(saved); setSettingsRev(r=>r+1);
+      if(fresh.length){
+        const r=await addForemanCrews(fresh,foremanNames(profiles));
+        if(r.error) window.alert(`Settings saved, but the new crew wasn’t added: ${r.error}`);
+      }
       return true;
     }catch(e){
       if(e.conflict){
@@ -599,8 +605,10 @@ export default function App(){
   }
   // Save the global roster, show it on every loaded week, then rewrite
   // the backup log books from this week on in the background.
-  async function editRoster(roster){
+  async function editRoster(input){
     const m=masterRef.current||{};
+    // A foreman never sits in Unassigned: they get their own crew
+    const {roster}=giveForemenCrews(input,[],foremanNames(profiles));
     // Copy the current roster.json aside before changing it
     try{ await snapshotFile(ROSTER_PATH); }catch(e){ return e.message; }
     let saved;
@@ -622,6 +630,27 @@ export default function App(){
       .catch(e=>setSaveState({status:"rebuilt",total:0,failed:[e.message]}));
     return true;
   }
+  // Give each new foreman (and any sitting in Unassigned) their own crew, on
+  // the roster as it is in SharePoint right now. No site roster yet = nothing.
+  async function addForemanCrews(names,foremen){
+    try{
+      const f=await loadRoster();
+      if(!f.exists) return {added:[]};
+      applyMaster(f); recomposeAll(f.roster);
+      const {roster,added}=giveForemenCrews(f.roster,names,foremen);
+      if(!added.length) return {added};
+      const res=await editRoster(roster);
+      return res===true?{added}:{added:[],error:res};
+    }catch(e){ return {added:[],error:e.message}; }
+  }
+  // Foremen already waiting in Unassigned, once per visit
+  const crewsChecked=useRef(false);
+  useEffect(()=>{
+    if(mode!=="live"||tvMode||crewsChecked.current||!master?.exists||!profiles.exists) return;
+    crewsChecked.current=true;
+    if(giveForemenCrews(master.roster,[],foremanNames(profiles)).added.length)
+      addForemanCrews([],foremanNames(profiles)).then(r=>{ if(r.error) console.warn("Foreman crews not added:",r.error); });
+  },[mode,tvMode,master,profiles]);
   // People tab: read the site roster without creating it (read only)
   async function loadSiteRoster(){
     if(masterRef.current) return;
@@ -973,7 +1002,7 @@ export default function App(){
                   seasonPanel={mode==="live"&&monthCursor.getFullYear()>=+STORE_START_SAT.slice(0,4)?<SeasonPanel year={monthCursor.getFullYear()} status={seasonStatus[monthCursor.getFullYear()]}
                     onCheck={()=>checkSeason(monthCursor.getFullYear())} onCreate={()=>createAllWeeks(monthCursor.getFullYear())}/>:null}/>}
                 {activeTab==="people"&&<Suspense fallback={<PanelFallback/>}>
-                  <ProfilesPanel weekData={data} onStoreChange={setProfiles} siteRoster={master?.exists?master.roster:null} loadSiteRoster={loadSiteRoster} onSaveRoster={editRoster}/>
+                  <ProfilesPanel weekData={data} onStoreChange={setProfiles} siteRoster={master?.exists?master.roster:null} loadSiteRoster={loadSiteRoster} onSaveRoster={editRoster} onForemen={addForemanCrews}/>
                 </Suspense>}
                 {activeTab==="send"&&<Suspense fallback={<PanelFallback/>}>
                   <TeamsMessagePanel onSent={isStoreWeek(currentWeekSat)?(day,id)=>markCrewTold(currentWeekSat,day,id):null} weekData={data} selectedDay={selectedDay} profiles={profiles} weekLabel={getWeekLabel(data)}/>
