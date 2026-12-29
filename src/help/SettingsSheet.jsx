@@ -97,18 +97,19 @@ export default function SettingsSheet({ open, onClose, isMobile, file, onSave, c
         </FormRow>
       </Group>
 
-      <SectionHeader right={!ro && <PlainButton onClick={() => set({ pms: [...d.pms, { initials: '', name: '', color: COLOR_NAMES[d.pms.length % COLOR_NAMES.length] }] })} style={{ fontSize: 14 }}><Icon name="plus" size={15} weight={2.4} />Add PM</PlainButton>}>Project managers</SectionHeader>
+      <SectionHeader right={!ro && <PlainButton onClick={() => set({ pms: [...d.pms, { initials: '', name: '', email: '', color: COLOR_NAMES[d.pms.length % COLOR_NAMES.length] }] })} style={{ fontSize: 14 }}><Icon name="plus" size={15} weight={2.4} />Add PM</PlainButton>}>Project managers</SectionHeader>
       <Group style={{ marginBottom: 6, padding: '6px 12px' }}>
         {d.pms.map((p, i) => (
-          <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 0', flexWrap: isMobile ? 'wrap' : 'nowrap' }}>
+          <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 0', flexWrap: 'wrap' }}>
             <TextInput value={p.initials} onChange={v => setList('pms', i, { initials: v.toUpperCase() })} readOnly={ro} placeholder="D" style={{ width: 64, textAlign: 'center' }} ariaLabel="PM initials" />
             <TextInput value={p.name} onChange={v => setList('pms', i, { name: v })} readOnly={ro} placeholder="Name (optional)" style={{ flex: 1, minWidth: 120 }} ariaLabel="PM name" />
             <ColorPick value={p.color} onChange={v => setList('pms', i, { color: v })} label="PM color" />
             {!ro && <CircleButton icon="trash" onClick={() => drop('pms', i)} ariaLabel={`Remove ${p.initials || 'PM'}`} size={30} />}
+            <TextInput value={p.email || ''} onChange={v => setList('pms', i, { email: v })} readOnly={ro} type="email" placeholder={`Teams email (name@${d.emailDomain})`} style={{ flexBasis: '100%' }} ariaLabel={`Teams email for ${p.name || p.initials || 'PM'}`} />
           </div>
         ))}
       </Group>
-      <SectionFooter style={{ marginBottom: 18 }}>The initials written in the log book’s “Called in” column. Names show in tooltips and the glossary.</SectionFooter>
+      <SectionFooter style={{ marginBottom: 18 }}>The initials written in the log book’s “Called in” column. Names show in tooltips and the glossary. A PM with a Teams email is added to the send list for their jobs.</SectionFooter>
 
       <SectionHeader right={!ro && <PlainButton onClick={() => set({ foremen: [...d.foremen, { name: '', color: FOREMAN_COLOR_NAMES[d.foremen.length % FOREMAN_COLOR_NAMES.length] }] })} style={{ fontSize: 14 }}><Icon name="plus" size={15} weight={2.4} />Add foreman</PlainButton>}>Foremen</SectionHeader>
       <Group style={{ marginBottom: 6, padding: '6px 12px' }}>

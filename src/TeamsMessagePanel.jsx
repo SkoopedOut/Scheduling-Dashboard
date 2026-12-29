@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { buildDayMessage, buildWeekMessage, buildCrewMessage, copyToClipboard } from './teamsMessage.js';
-import { sendJobChat, jobRecipients } from './graphTeams.js';
+import { sendJobChat, jobSendList, crewReached } from './graphTeams.js';
 import { isConfigured } from './auth.js';
 import { SYS } from './scheduleUtils.js';
 import { A, tint, Icon, Group, SectionHeader, SectionFooter, Segmented, SelectField, Switch, FilledButton, GrayButton, PlainButton, TextInput, Spinner } from './ui/apple.jsx';
@@ -25,6 +25,7 @@ export default function TeamsMessagePanel({ weekData, selectedDay, profiles, wee
     useRealNames: true,
     includeLocation: true,
     includePO: true,
+    includeCalledIn: true,
     includeStartTime: true,
     includeTrucks: true,
     markOvertime: true,
@@ -47,7 +48,7 @@ export default function TeamsMessagePanel({ weekData, selectedDay, profiles, wee
   const jobMessage = job => buildDayMessage({ ...dayData, jobs: [job] }, profiles, opts, weekData);
   const openDraft = job => {
     const key = jobKey(job);
-    setDrafts(d => d[key] ? (({ [key]: _, ...rest }) => rest)(d) : { ...d, [key]: { text: jobMessage(job), recipients: jobRecipients(job, profiles).recipients, add: '' } });
+    setDrafts(d => d[key] ? (({ [key]: _, ...rest }) => rest)(d) : { ...d, [key]: { text: jobMessage(job), recipients: jobSendList(job, profiles).recipients, add: '' } });
   };
   const patchDraft = (key, patch) => setDrafts(d => ({ ...d, [key]: { ...d[key], ...patch } }));
   const peopleWithEmail = useMemo(() => (profiles?.people || []).filter(p => p.teamsEmail?.trim()), [profiles]);
@@ -72,12 +73,13 @@ export default function TeamsMessagePanel({ weekData, selectedDay, profiles, wee
       const noteParts = [`Sent to ${res.memberCount} ${res.memberCount === 1 ? 'person' : 'people'}${res.oneOnOne ? ' (one-on-one chat)' : ''}`];
       if (res.unresolved?.length) noteParts.push(`couldn't reach: ${res.unresolved.map(u => u.name).join(', ')}`);
       if (res.missing?.length) noteParts.push(`no email: ${res.missing.map(m => m.name).join(', ')}`);
-      // Tick "Guys know" only when the whole crew got it
-      const reachedAll = !res.unresolved?.length && !res.missing?.length;
+      // Tick "Guys know" only when the whole crew got it (the PM doesn't count)
+      const sentTo = draft ? draft.recipients : jobSendList(job, profiles).recipients;
+      const reachedAll = crewReached(job, profiles, sentTo, res.unresolved, !!draft);
       const sent = note => setSendState(s => ({ ...s, [key]: { status: 'sent', note: [...noteParts, note].filter(Boolean).join(' · '), url: res.webUrl } }));
       sent();
       if (onSent && job.id) {
-        if (!reachedAll) sent('“Guys know” not ticked, since not everyone got it');
+        if (!reachedAll) sent('“Guys know” not ticked, since not all of the crew got it');
         else sent(await onSent(day, job.id) ? '“Guys know” ticked' : '“Guys know” couldn’t be saved, tick it on the job');
       }
     } catch (e) {
@@ -106,7 +108,7 @@ export default function TeamsMessagePanel({ weekData, selectedDay, profiles, wee
 
   const isNarrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
   const toggles = [
-    ['useRealNames', 'Use real names'], ['includeLocation', 'Include address'], ['includePO', 'Include job #'],
+    ['useRealNames', 'Use real names'], ['includeLocation', 'Include address'], ['includePO', 'Include job #'], ['includeCalledIn', 'Include project manager'],
     ['includeStartTime', 'Include start time'], ['includeTrucks', 'Include trucks'], ['markOvertime', 'Flag overtime'],
     ['driversOnly', 'Drivers only (hide crew line)'], ['skipCancelled', 'Hide cancelled jobs'],
   ];
@@ -171,11 +173,11 @@ export default function TeamsMessagePanel({ weekData, selectedDay, profiles, wee
 
           {scope === 'day' && dayData && (
             <div style={{ marginTop: 26 }}>
-              <SectionHeader right="Posts as you, to crew profile emails">Group chat per job</SectionHeader>
+              <SectionHeader right="Posts as you, to the crew and the job’s PM">Group chat per job</SectionHeader>
               {!isConfigured() && <SectionFooter style={{ color: SYS.orange, paddingTop: 0, paddingBottom: 8 }}>Sign-in isn’t configured, so sending is unavailable. Copying still works.</SectionFooter>}
               <Group>
                 {(dayData.jobs || []).filter(j => !(opts.skipCancelled && j.cancelled)).map((job, i) => {
-                  const { recipients, missing } = jobRecipients(job, profiles);
+                  const { recipients, missing, noPmEmail } = jobSendList(job, profiles);
                   const key = jobKey(job);
                   const st = sendState[key] || {};
                   const canSend = isConfigured() && (drafts[key] ? drafts[key].recipients.length > 0 && drafts[key].text.trim() : recipients.length > 0);
@@ -185,9 +187,10 @@ export default function TeamsMessagePanel({ weekData, selectedDay, profiles, wee
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontSize: 15, fontWeight: 600 }}><span className="tnum" style={{ color: A.label3, fontWeight: 400 }}>#{job.num}</span> {job.customer}</div>
                           <div style={{ fontSize: 13, color: recipients.length ? A.label2 : A.label3, marginTop: 2 }}>
-                            {recipients.length ? `To ${recipients.map(r => r.name).join(', ')}` : 'No one on this crew has a Teams email saved.'}
+                            {recipients.length ? `To ${recipients.map(r => r.name).join(', ')}` : 'No one on this job has a Teams email saved.'}
                           </div>
                           {missing.length > 0 && <div style={{ fontSize: 13, color: SYS.orange, marginTop: 2 }}>No email for {missing.map(m => m.name).join(', ')}</div>}
+                          {noPmEmail.length > 0 && <div style={{ fontSize: 13, color: SYS.orange, marginTop: 2 }}>No Teams email for {noPmEmail.map(p => p.name).join(', ')}. Add it in Company settings.</div>}
                           {drafts[key] && (
                             <div style={{ marginTop: 10 }}>
                               <div style={{ fontSize: 13, color: A.label2, marginBottom: 6 }}>Send to</div>
