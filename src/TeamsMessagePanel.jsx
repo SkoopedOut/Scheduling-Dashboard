@@ -25,6 +25,7 @@ export default function TeamsMessagePanel({ weekData, selectedDay, profiles, wee
     useRealNames: true,
     includeLocation: true,
     includePO: true,
+    includeCalledIn: true,
     includeStartTime: true,
     includeTrucks: true,
     markOvertime: true,
@@ -107,7 +108,7 @@ export default function TeamsMessagePanel({ weekData, selectedDay, profiles, wee
 
   const isNarrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
   const toggles = [
-    ['useRealNames', 'Use real names'], ['includeLocation', 'Include address'], ['includePO', 'Include job #'],
+    ['useRealNames', 'Use real names'], ['includeLocation', 'Include address'], ['includePO', 'Include job #'], ['includeCalledIn', 'Include who called it in'],
     ['includeStartTime', 'Include start time'], ['includeTrucks', 'Include trucks'], ['markOvertime', 'Flag overtime'],
     ['driversOnly', 'Drivers only (hide crew line)'], ['skipCancelled', 'Hide cancelled jobs'],
   ];

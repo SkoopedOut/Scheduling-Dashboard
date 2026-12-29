@@ -1,4 +1,5 @@
 import { personLabel, profileFor, formatPhone, ROLE_LABEL, cleanJobCrewName } from './profiles.js';
+import { SITE } from './siteConfig.js';
 
 // ============================================================
 // Build a schedule message for pasting into Teams.
@@ -10,6 +11,7 @@ import { personLabel, profileFor, formatPhone, ROLE_LABEL, cleanJobCrewName } fr
 //   Saturday 7/25
 //   Job: BNY Mellon
 //   #: 16888
+//   Called In: Dana (the job's PM)
 //   Address: 201 Washington St Fl 5 Boston
 //   Start Time: 6am
 //   Foreman: Phil
@@ -121,15 +123,23 @@ function amPm(onsiteTime) {
   return mins < 12 * 60 ? 'AM' : 'PM';
 }
 
+// "D/R" -> "Dana and R": PM names from Company settings, else the initials
+function calledInNames(calledIn) {
+  const codes = String(calledIn || '').toUpperCase().split(/[\s/,&+]+/).filter(Boolean);
+  return humanJoin([...new Set(codes)].map(c => SITE.pms.find(p => p.initials === c)?.name || c));
+}
+
 // ── Single job block ─────────────────────────────────────────
 function jobBlock(job, dayData, weekData, driverIndex, profiles, opts) {
-  const { useRealNames, includeLocation, includePO, markOvertime, includeTrucks, includeStartTime, dayLabel } = opts;
+  const { useRealNames, includeCalledIn, includeLocation, includePO, markOvertime, includeTrucks, includeStartTime, dayLabel } = opts;
   const lines = [];
 
   const ap = amPm(job.onsiteTime);
   lines.push(`${dayLabel}${ap ? ` (${ap})` : ''}`);
   lines.push(`Job: ${job.customer}`);
   if (includePO && job.poJob) lines.push(`#: ${job.poJob}`);
+  const calledBy = calledInNames(job.calledIn);
+  if (includeCalledIn && calledBy) lines.push(`Called In: ${calledBy}`);
   if (includeLocation) {
     const addr = (job.location || '').replace(/[\r\n]+/g, ' ').replace(/\s*,\s*,\s*/g, ', ').replace(/\s+/g, ' ').trim();
     lines.push(`Address: ${addr}`);
@@ -177,6 +187,7 @@ export function buildDayMessage(dayData, profiles, opts = {}, weekData = null) {
     useRealNames: true,
     includeLocation: true,
     includePO: true,
+    includeCalledIn: true,
     includeStartTime: true,
     includeTrucks: true,
     markOvertime: true,
