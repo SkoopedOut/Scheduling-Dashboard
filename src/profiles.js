@@ -16,7 +16,7 @@ import { getToken, getTokenForScopes } from './auth.js';
 // ============================================================
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
-const PROFILE_PATH = 'Schedule/installers.json';
+export const PROFILE_PATH = 'Schedule/installers.json';
 
 export const SCHEMA_VERSION = 1;
 

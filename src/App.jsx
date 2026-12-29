@@ -1,7 +1,8 @@
 import { menCount } from './scheduleUtils.js';
 import { useState, useEffect, useRef, Fragment, lazy, Suspense } from 'react';
 import { initAuth, login, isConfigured } from './auth.js';
-import { emptyStore, loadProfiles, foremanNames, giveForemenCrews } from './profiles.js';
+import { emptyStore, loadProfiles, foremanNames, giveForemenCrews, PROFILE_PATH } from './profiles.js';
+import { fetchVersions, LIVE_CHECK_MS, LIVE_MAX_WAIT_MS } from './liveSync.js';
 
 // Loaded on demand — these panels are only opened deliberately, so they
 // stay out of the initial bundle the TV/kiosk view has to download.
@@ -13,7 +14,7 @@ function PanelFallback(){
 }
 import { fetchScheduleFromSharePoint } from './sharepoint.js';
 import { isStoreWeek, STORE_START_SAT, loadStoreWeek, saveStoreWeek, cloneWeek, composeWeek, emptyRoster, rosterFromWeek,
-  loadRoster, saveRoster, createSeason, rebuildBackups, refreshBackup, backupIsBehind, seasonSaturdays, listStoreWeeks, snapshotFile, dataPath, ROSTER_PATH, loadHistory, appendHistory, loadSettingsFile, saveSettingsFile } from './weekStore.js';
+  loadRoster, saveRoster, createSeason, rebuildBackups, refreshBackup, backupIsBehind, seasonSaturdays, listStoreWeeks, snapshotFile, dataPath, ROSTER_PATH, loadHistory, appendHistory, loadSettingsFile, saveSettingsFile, SETTINGS_PATH } from './weekStore.js';
 import { upsertJob, deleteJob, setOut, setNotes, addCopies, datesByWeek, applySeriesToWeek } from './weekEdits.js';
 import { EditBar, SeasonPanel, BackupBanner, JobEditorSheet, RosterEditorSheet, OutSheet, NotesSheet } from './editing/WeekEditing.jsx';
 import { JobSeriesSheet } from './editing/JobSeriesSheet.jsx';
@@ -63,6 +64,7 @@ function useIsMobile(){
 
 // ── Connection status (thin toolbar line) ────────────────────
 function ConnectionBar({lastRefresh,nextRefresh,onRefresh,error,fileMeta,isRefreshing,isMobile,theme}){
+  const liveSite=fileMeta?.source==="site";
   const [now,setNow]=useState(Date.now());
   useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(t);},[]);
   const dot=error?SYS.red:SYS.green;
@@ -79,7 +81,8 @@ function ConnectionBar({lastRefresh,nextRefresh,onRefresh,error,fileMeta,isRefre
         {!isMobile&&fileMeta?.lastModified&&<span>Saved {new Date(fileMeta.lastModified).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}</span>}
       </div>
       <div className="tnum" style={{display:"flex",alignItems:"center",gap:10,flexShrink:0}}>
-        {!isMobile&&agoStr&&<span>Updated {agoStr}{next!=null&&` · next in ${Math.floor(next/60)}:${String(next%60).padStart(2,"0")}`}</span>}
+        {!isMobile&&liveSite&&!error&&<span>Changes show up within seconds</span>}
+        {!isMobile&&!liveSite&&agoStr&&<span>Updated {agoStr}{next!=null&&` · next in ${Math.floor(next/60)}:${String(next%60).padStart(2,"0")}`}</span>}
         <button type="button" onClick={onRefresh} disabled={isRefreshing} className="ap-btn ap-press" aria-label="Refresh now" title="Refresh now" style={{
           display:"inline-flex",alignItems:"center",gap:5,background:"none",border:"none",color:isRefreshing?A.label3:A.tint,cursor:isRefreshing?"default":"pointer",fontSize:12,padding:"2px 4px"}}>
           {isRefreshing?<Spinner size={13}/>:<Icon name="refresh" size={14} weight={2.2}/>}{!isMobile&&(isRefreshing?"Refreshing…":"Refresh")}
@@ -187,6 +190,11 @@ export default function App(){
   const [seasonStatus,setSeasonStatus]=useState({});
   const weeksCacheRef=useRef(weeksCache);
   const editSatRef=useRef(null);
+  // Saves in progress / made, per week, so a slower read never undoes one
+  const savingRef=useRef({});
+  const savedCountRef=useRef({});
+  // What is open right now, for code that runs on a timer
+  const openRef=useRef({});
   useEffect(()=>{weeksCacheRef.current=weeksCache;},[weeksCache]);
   // Schedule search: query + Day/Month scope + month view (jobs or a role) + open person.
   // Lives here so it survives switching tabs.
@@ -310,6 +318,87 @@ export default function App(){
     return()=>clearInterval(t);
   },[mode]);
 
+  // Near-instant updates (liveSync.js): every few seconds compare version
+  // tags and download only what someone else changed. The 2-minute refresh
+  // above stays as a safety net, and for the older Excel weeks.
+  const liveRef=useRef(null);
+  const actedRef=useRef({}); // tag already downloaded, per file
+  liveRef.current=async()=>{
+    const sats=Object.keys(weeksCacheRef.current).filter(k=>isStoreWeek(k)&&storeMeta[k]);
+    const years=[...new Set([currentWeekSat,...sats].filter(isStoreWeek).map(k=>k.slice(0,4)))].sort();
+    if(!years.length) return;
+    const tags=await fetchVersions(years);
+    const changed=(path,known)=>(tags[path]||null)!==(known||null)&&actedRef.current[path]!==(tags[path]||null);
+    const done=path=>{actedRef.current[path]=tags[path]||null;};
+
+    const m=masterRef.current;
+    if(m&&tags[ROSTER_PATH]&&openRef.current.editing!=="roster"&&changed(ROSTER_PATH,m.eTag)){
+      const f=await loadRoster();
+      if(f.exists&&masterRef.current===m&&openRef.current.editing!=="roster"){ applyMaster(f); recomposeAll(f.roster); done(ROSTER_PATH); }
+    }
+
+    let updated=false;
+    for(const sat of sats){
+      const path=dataPath(sat);
+      if(savingRef.current[sat]||!changed(path,storeMeta[sat].eTag)) continue;
+      const unchanged=weekGuard(sat);
+      const week=await loadStoreWeek(sat,masterRef.current?.roster);
+      if(!unchanged()) continue;
+      const meta=week._meta; delete week._meta;
+      setStoreMeta(st=>({...st,[sat]:meta}));
+      ingestWeek(sat,week);
+      done(path); updated=true;
+      if(sat===currentWeekSatRef.current) setFileMeta(meta);
+      if(openRef.current.changes&&sat===currentWeekSatRef.current) loadWeekHistory(sat);
+    }
+    if(updated) setLastRefresh(Date.now());
+
+    // Open settings keep their version, so saving notices the other change
+    if(settingsFile&&!openRef.current.settings&&changed(SETTINGS_PATH,settingsFile.eTag)){
+      const f=await loadSettingsFile();
+      if(!openRef.current.settings){ applySettings(f.exists?f.settings:null); setSettingsFile(f); setSettingsRev(r=>r+1); done(SETTINGS_PATH); }
+    }
+    if(changed(PROFILE_PATH,profiles.eTag)){
+      const p=await loadProfiles();
+      setProfiles(p); done(PROFILE_PATH);
+    }
+  };
+  useEffect(()=>{
+    if(mode!=="live") return;
+    let stopped=false,busy=false,timer=null,fails=0;
+    const tick=async()=>{
+      if(stopped||busy) return;
+      clearTimeout(timer);
+      // A tab nobody can see waits; it checks the moment it's shown again
+      if(document.hidden) return;
+      busy=true;
+      let wait=LIVE_CHECK_MS;
+      try{
+        await liveRef.current();
+        if(fails>=3) setError(null);
+        fails=0;
+      }catch(e){
+        fails++;
+        wait=Math.min(LIVE_MAX_WAIT_MS,Math.max(e.retryAfter||0,LIVE_CHECK_MS*2**fails));
+        console.warn("Live check failed",e);
+        if(fails===3) setError(e.message);
+      }
+      busy=false;
+      if(!stopped) timer=setTimeout(tick,wait);
+    };
+    const wake=()=>{ if(!document.hidden&&!fails) tick(); };
+    document.addEventListener("visibilitychange",wake);
+    window.addEventListener("focus",wake);
+    window.addEventListener("online",wake);
+    timer=setTimeout(tick,LIVE_CHECK_MS);
+    return()=>{
+      stopped=true;clearTimeout(timer);
+      document.removeEventListener("visibilitychange",wake);
+      window.removeEventListener("focus",wake);
+      window.removeEventListener("online",wake);
+    };
+  },[mode]);
+
   // (Removed) The dashboard previously auto-switched the selected day to
   // the real-world "today" every minute. That overrode a scheduler's
   // manual day choice, so it's gone — the selected day now stays put until
@@ -330,8 +419,9 @@ export default function App(){
     if(isStoreWeek(satKey)){
       let m=await ensureMaster();
       if(freshRoster){
-        // Pick up roster changes other people saved
-        try{ const f=await loadRoster(); if(f.exists&&f.eTag!==m.eTag){ applyMaster(f); recomposeAll(f.roster); m=f; } }catch{ /* keep the one we have */ }
+        // Pick up roster changes other people saved (not while the roster
+        // editor is open: saving must still notice the other change)
+        try{ const f=await loadRoster(); if(f.exists&&f.eTag!==m.eTag&&openRef.current.editing!=="roster"){ applyMaster(f); recomposeAll(f.roster); m=f; } }catch{ /* keep the one we have */ }
       }
       return loadStoreWeek(satKey,m.roster);
     }
@@ -371,7 +461,9 @@ export default function App(){
     try {
       setError(null);
       setIsRefreshing(true);
+      const unchanged=weekGuard(satKey);
       const newData=await loadWeekData(satKey,{freshRoster:true});
+      if(!unchanged()) return;
       let meta=null;
       if(newData._meta){meta=newData._meta;delete newData._meta;}
       if(meta) setFileMeta(meta);
@@ -386,6 +478,12 @@ export default function App(){
     } finally {
       setIsRefreshing(false);
     }
+  }
+
+  // False once this site saved (or is saving) the week after the call
+  function weekGuard(satKey){
+    const n=savedCountRef.current[satKey]||0;
+    return()=>!savingRef.current[satKey]&&(savedCountRef.current[satKey]||0)===n;
   }
 
   // Put a week into the cache, flashing and logging what changed
@@ -492,7 +590,15 @@ export default function App(){
     }catch(e){ console.warn("Backup retry failed",e); }
     finally{ retryingRef.current=false;setRetryingBackups(false); }
   }
-  async function editWeek(satKey,mutate,{base:givenBase,meta:givenMeta,quiet=false,historyExtra=null}={}){
+  async function editWeek(satKey,mutate,opts={}){
+    savingRef.current[satKey]=(savingRef.current[satKey]||0)+1;
+    try{ return await writeWeek(satKey,mutate,opts); }
+    finally{
+      savedCountRef.current[satKey]=(savedCountRef.current[satKey]||0)+1;
+      if(--savingRef.current[satKey]===0) delete savingRef.current[satKey];
+    }
+  }
+  async function writeWeek(satKey,mutate,{base:givenBase,meta:givenMeta,quiet=false,historyExtra=null}){
     if(!quiet) setSaveState({status:"saving"});
     let base=givenBase||weeksCache[satKey]||{};
     let meta=givenMeta||storeMeta[satKey]||{};
@@ -905,6 +1011,7 @@ export default function App(){
     onEditNotes:()=>setEditing({kind:"notes",day:selectedDay}),
   }:null;
   const closeEditor=()=>setEditing(null);
+  openRef.current={editing:editing?.kind||null,settings:settingsOpen,changes:changesOpen};
 
   return(
     <div style={{minHeight:"100vh",color:A.label,fontFamily:A.font,paddingBottom:isMobile?"calc(84px + env(safe-area-inset-bottom))":0}}>
@@ -1017,7 +1124,7 @@ export default function App(){
                     onCheck={()=>checkSeason(monthCursor.getFullYear())} onCreate={()=>createAllWeeks(monthCursor.getFullYear())}
                     onRewrite={rewriteBackups} rewriting={saveState?.status==="rebuilding"}/>:null}/>}
                 {activeTab==="people"&&<Suspense fallback={<PanelFallback/>}>
-                  <ProfilesPanel weekData={data} onStoreChange={setProfiles} siteRoster={master?.exists?master.roster:null} loadSiteRoster={loadSiteRoster} onSaveRoster={editRoster} onForemen={addForemanCrews}/>
+                  <ProfilesPanel weekData={data} latest={profiles} onStoreChange={setProfiles} siteRoster={master?.exists?master.roster:null} loadSiteRoster={loadSiteRoster} onSaveRoster={editRoster} onForemen={addForemanCrews}/>
                 </Suspense>}
                 {activeTab==="send"&&<Suspense fallback={<PanelFallback/>}>
                   <TeamsMessagePanel onSent={isStoreWeek(currentWeekSat)?(day,id)=>markCrewTold(currentWeekSat,day,id):null} weekData={data} selectedDay={selectedDay} profiles={profiles} weekLabel={getWeekLabel(data)}/>

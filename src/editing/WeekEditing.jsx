@@ -154,6 +154,11 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
   const numVal = parseInt(form.num, 10);
   const taken = Number.isFinite(numVal) ? numTakenBy(dayData, numVal, form.id) : null;
 
+  // Someone else saved this job while it was open here
+  const liveJob = job ? week?.[dayName]?.jobs?.find(j => j.id === job.id) : null;
+  const changedElsewhere = open && !busy && !!job && !!week?.[dayName]
+    && JSON.stringify(liveJob ? formFromJob(liveJob) : null) !== JSON.stringify(formFromJob(job));
+
   async function save() {
     if (!form.customer.trim()) { setErr('Add a customer or job name.'); return; }
     if (!Number.isFinite(numVal) || numVal < 1) { setErr('Job # must be a number, 1 or higher.'); return; }
@@ -206,6 +211,10 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
     <Sheet open={open} onClose={onClose} isMobile={isMobile} width={1180}
       title={job ? `Edit #${job.num} ${job.customer}` : `New job · ${targetDay}`}
       subtitle={dayData?.date ? new Date(dayData.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : undefined}>
+      {changedElsewhere && <div role="alert" style={{ position: 'sticky', top: 0, zIndex: 5, marginBottom: 12, fontSize: 14, padding: '10px 12px', borderRadius: 10, background: A.cell2, boxShadow: `inset 0 0 0 100px ${tint(SYS.orange, 0.2)}` }}>
+        {liveJob ? 'Someone else just changed this job. Saving will replace their changes with what’s on this screen. Cancel and reopen it to see theirs.'
+          : 'Someone else just removed or moved this job. Saving will put it back here.'}
+      </div>}
       <Segmented ariaLabel="Job sections" value={tab} onChange={setTab} style={{ marginBottom: 16, maxWidth: 360 }}
         options={[{ id: 'job', label: 'Job & crew' }, { id: 'notes', label: form.notes.trim() || form.internalNotes.trim() ? 'Notes •' : 'Notes' }]} />
       {tab === 'notes' && (
@@ -305,7 +314,6 @@ export function JobEditorSheet({ open, onClose, week, dayName, job, onSave, onDe
         </div>
       </div>
 
-      {err && <div role="alert" style={{ marginTop: 14, fontSize: 14, color: SYS.red }}>{err}</div>}
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 18, flexWrap: 'wrap' }}>
         {job && !confirmDelete && <GrayButton onClick={() => setConfirmDelete(true)} color={SYS.red} disabled={busy}><Icon name="trash" size={15} />Delete</GrayButton>}
         {job && confirmDelete && <>

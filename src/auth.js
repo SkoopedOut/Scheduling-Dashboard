@@ -73,6 +73,14 @@ export async function getToken() {
   }
 }
 
+// A token without ever opening a sign-in window: for background checks.
+export async function getTokenSilent() {
+  const account = msalInstance?.getAllAccounts()[0];
+  if (!account) return null;
+  try { return (await msalInstance.acquireTokenSilent({ ...loginRequest, account })).accessToken; }
+  catch { return null; }
+}
+
 export function isConfigured() {
   return !isPlaceholder(BOOT.clientId) && !isPlaceholder(BOOT.tenantId);
 }

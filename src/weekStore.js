@@ -199,7 +199,7 @@ let _driveId = null;
 function encodePath(p) { return encodeURIComponent(p).replace(/%2F/g, '/'); }
 const noCache = { 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache' };
 
-async function resolveDrive(token) {
+export async function resolveDrive(token) {
   if (_driveId) return _driveId;
   const cb = `_cb=${Date.now()}`;
   const site = await fetch(`${GRAPH_BASE}/sites/${BOOT.siteUrl}?${cb}`, { headers: { Authorization: `Bearer ${token}`, ...noCache } });
