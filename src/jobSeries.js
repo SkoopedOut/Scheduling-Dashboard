@@ -205,3 +205,31 @@ export function buildItems(rows, dates, patch) {
   }
   return items;
 }
+
+// ── Repeat folder flags ──────────────────────────────────────
+// Ids of jobs whose stored folder status "Needed" is only a repeat: the same
+// job (customer, and PO when both have one) was also on the day before, where
+// the day before means the previous normal workday, or a weekend day between.
+// Weeks that are not loaded are unknown, so those days keep showing Needed.
+// Display only: nothing stored changes.
+export function repeatFolderIds(weeks) {
+  const byDate = new Map();
+  for (const week of Object.values(weeks || {})) {
+    for (const day of DAY_ORDER) {
+      const dd = week?.[day];
+      if (!dd?.date) continue;
+      byDate.set(dd.date, (dd.jobs || []).filter(j => !j.cancelled));
+    }
+  }
+  const out = new Set();
+  for (const [date, jobs] of byDate) {
+    for (const job of jobs) {
+      if (job.jobFolder !== 'y') continue;
+      let p = addDays(date, -1);
+      const span = [p];
+      while (!isWorkday(p) && span.length < 14) { p = addDays(p, -1); span.push(p); }
+      if (span.some(d => (byDate.get(d) || []).some(o => o.id !== job.id && matches(job, o)))) out.add(job.id);
+    }
+  }
+  return out;
+}
