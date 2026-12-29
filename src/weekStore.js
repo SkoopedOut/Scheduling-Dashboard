@@ -24,6 +24,8 @@ import { BOOT } from './siteConfig.js';
 import { getToken, getTokenForScopes } from './auth.js';
 import { getWeekFileInfo } from './sharepoint.js';
 import { updateOpenWorkbook } from './liveExcel.js';
+import { repeatFolderIds } from './jobSeries.js';
+import { prevWeekSatKey } from './scheduleUtils.js';
 
 export const STORE_START_SAT = '2027-01-02';
 export const DATA_FOLDER = 'Schedule/Site Data';
@@ -335,10 +337,30 @@ function weekPayload(satKey, week, savedAt, savedBy) {
   return { version: STORE_VERSION, weekEnding: satKey, savedAt, savedBy, backup: backupPath(satKey), days };
 }
 
+// Backup log books follow the same rule as the screen: "Needed" only on the
+// first day of a run and on restarts after a break. Saved data is untouched.
+// The week before is read so a run that crosses Saturday is seen; if it can't
+// be read, the days at the start of the week keep their flag.
+async function withoutRepeatFolders(satKey, composed, token) {
+  let prev = null;
+  try {
+    const prevSat = prevWeekSatKey(satKey);
+    if (isStoreWeek(prevSat)) {
+      const r = await readJson(dataPath(prevSat));
+      if (r) prev = composeWeek(prevSat, emptyRoster(), r.data.days || {});
+    }
+  } catch { /* leave the first days of the week as they are */ }
+  const ids = repeatFolderIds({ ...(prev ? { prev } : {}), cur: composed });
+  if (!ids.size) return composed;
+  const out = { ...composed };
+  for (const d of DAYS) if (composed[d]?.jobs) out[d] = { ...composed[d], jobs: composed[d].jobs.map(j => (ids.has(j.id) ? { ...j, jobFolder: null } : j)) };
+  return out;
+}
+
 async function writeBackup(token, driveId, satKey, composed, savedAt, savedBy) {
   const bPath = backupPath(satKey);
   try {
-    const buf = await buildBackupWorkbook(satKey, composed, { savedAt, savedBy });
+    const buf = await buildBackupWorkbook(satKey, await withoutRepeatFolders(satKey, composed, token), { savedAt, savedBy });
     try {
       await putFile(token, driveId, bPath, buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { guard: false });
     } catch (e) {
@@ -375,6 +397,10 @@ export async function refreshBackup(satKey, roster) {
   });
 }
 
+// Backup log books written before this moment are rewritten when their week is
+// opened (the folder rule above changed what they contain)
+const BACKUP_RULES_DATE = Date.parse('2026-12-29T19:00:00Z');
+
 // True when the week was saved after its backup log book was last written
 export async function backupIsBehind(satKey) {
   const token = await getToken();
@@ -388,7 +414,7 @@ export async function backupIsBehind(satKey) {
     return Date.parse((await res.json()).lastModifiedDateTime);
   };
   const [data, backup] = await Promise.all([modified(dataPath(satKey)), modified(backupPath(satKey))]);
-  return data != null && (backup == null || backup < data);
+  return data != null && (backup == null || backup < data || backup < BACKUP_RULES_DATE);
 }
 
 // Writes the week's JSON (guarded against overwriting someone else's
