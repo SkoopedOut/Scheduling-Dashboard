@@ -2,7 +2,7 @@ import { menCount } from '../scheduleUtils.js';
 // ── Editing for site-owned weeks (2027 onward) ───────────────
 // Toolbar, week setup, the job editor (with the crew picker that shows
 // who's free), the roster editor, and day notes.
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   A, tint, Icon, Capsule, Group, SectionHeader, SectionFooter, Sheet, Segmented, TintedButton, PlainButton, FilledButton, GrayButton,
   Switch, TextInput, SelectField, FormRow, Spinner, fieldStyle,
@@ -413,6 +413,13 @@ function DayChips({ value, onToggle, disabled = [], dateOf }) {
 }
 
 // ── Crew picker: who's free on this day ──────────────────────
+// Move one entry of the crew list to another position
+function moveName(list, from, to) {
+  const out = [...list];
+  out.splice(to, 0, ...out.splice(from, 1));
+  return out;
+}
+
 export function CrewPicker({ dayData, crew, setCrew, jobId, onsiteTime, poJob }) {
   const [filter, setFilter] = useState('');
   const [freeOnly, setFreeOnly] = useState('all');
@@ -451,15 +458,67 @@ export function CrewPicker({ dayData, crew, setCrew, jobId, onsiteTime, poJob })
   const add = (name, asDriver = false) => { if (!chosen.has(lc(name))) setCrew([...crew, asDriver ? `${canonicalName(name)}-T` : name]); };
   const remove = i => setCrew(crew.filter((_, x) => x !== i));
   const toggleDriver = i => setCrew(crew.map((n, x) => x !== i ? n : hasDriverTag(n) ? canonicalName(n) : `${canonicalName(n)}-T`));
+  // Drag a name onto another in the same list (mouse or finger) to reorder.
+  // Pointer events, because the browser's own drag and drop ignores touch.
+  const [dragging, setDragging] = useState(null); // index into `crew`
+  const stopDrag = useRef(null);
+  useEffect(() => () => stopDrag.current?.(), []);
+  const startDrag = (e, start) => {
+    if (e.button !== 0) return;
+    stopDrag.current?.();
+    const isDrv = hasDriverTag(crew[start]);
+    const x0 = e.clientX, y0 = e.clientY, id = e.pointerId;
+    let list = crew, at = start, moving = false, last = null;
+    const onMove = ev => {
+      if (ev.pointerId !== id) return;
+      if (!moving && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      if (!moving) { moving = true; setDragging(at); }
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-crew-chip]');
+      const to = el ? Number(el.dataset.crewChip) : null;
+      // Act once on entering a chip, so names of different widths don't flip back and forth
+      const name = to == null ? null : list[to];
+      if (name === last) return;
+      last = name;
+      if (to == null || to === at || hasDriverTag(list[to]) !== isDrv) return;
+      list = moveName(list, at, to);
+      last = list[at]; // whoever slid under the pointer
+      at = to;
+      setCrew(list); setDragging(at);
+    };
+    const onEnd = ev => { if (ev.pointerId === id) stopDrag.current?.(); };
+    stopDrag.current = () => {
+      stopDrag.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      setDragging(null);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  };
+  // Arrow keys do the same for a focused name
+  const nudge = (e, i) => {
+    const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const peers = crew.map((n, x) => x).filter(x => hasDriverTag(crew[x]) === hasDriverTag(crew[i]));
+    const to = peers[peers.indexOf(i) + step];
+    if (to != null) setCrew(moveName(crew, i, to));
+  };
   // Indexes into `crew`, split into the crew list and the drivers list
   const crewIdx = crew.map((n, i) => i).filter(i => !hasDriverTag(crew[i]));
   const driverIdx = crew.map((n, i) => i).filter(i => hasDriverTag(crew[i]));
   const chosenChip = i => {
     const n = crew[i];
     const drv = hasDriverTag(n);
+    const lifted = dragging === i;
+    // Keyed by name (not position) so a chip keeps its identity as it moves
+    const key = `${n}-${crew.slice(0, i).filter(x => x === n).length}`;
     return (
-      <span key={`${n}-${i}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 2, background: tint(drv ? SYS.purple : SYS.blue, 0.2), borderRadius: 999, padding: '3px 4px 3px 10px', fontSize: 14 }}>
-        <span style={{ fontWeight: 500 }}>{canonicalName(n) || n}</span>
+      <span key={key} data-crew-chip={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 2, background: tint(drv ? SYS.purple : SYS.blue, lifted ? 0.45 : 0.2), boxShadow: lifted ? `0 0 0 2px ${drv ? SYS.purple : SYS.blue}` : 'none', borderRadius: 999, padding: '3px 4px 3px 4px', fontSize: 14, userSelect: 'none', WebkitUserSelect: 'none' }}>
+        <span tabIndex={0} role="button" aria-label={`${canonicalName(n) || n}. Drag or use arrow keys to reorder`} onPointerDown={e => startDrag(e, i)} onKeyDown={e => nudge(e, i)} className="ap-focus"
+          style={{ fontWeight: 500, padding: '2px 2px 2px 6px', borderRadius: 999, cursor: dragging == null ? 'grab' : 'grabbing', touchAction: 'none', WebkitTouchCallout: 'none' }}>{canonicalName(n) || n}</span>
         {!isNonPerson(n) && (
           <button type="button" onClick={() => toggleDriver(i)} aria-pressed={drv} title={drv ? 'Driving — tap to move back to crew' : 'Move to drivers'} className="ap-btn ap-press"
             style={{ border: 'none', background: drv ? SYS.purple : 'transparent', color: drv ? '#fff' : A.label2, borderRadius: 999, padding: '2px 6px', marginLeft: 4, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}>
@@ -497,6 +556,7 @@ export function CrewPicker({ dayData, crew, setCrew, jobId, onsiteTime, poJob })
         {crewIdx.length === 0
           ? <div style={{ fontSize: 14, color: A.label3, padding: '4px 2px' }}>Tap names below to add them.</div>
           : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{crewIdx.map(chosenChip)}</div>}
+        {crewIdx.length > 1 && <div style={{ fontSize: 12, color: A.label3, marginTop: 8 }}>Drag a name to change the order.</div>}
       </Group>
       <SectionHeader style={{ marginTop: 14 }} right={`${driverIdx.length} ${driverIdx.length === 1 ? 'driver' : 'drivers'}`}>Drivers</SectionHeader>
       <Group style={{ background: tint(SYS.purple, 0.08), padding: '10px 12px' }}>
