@@ -11,7 +11,7 @@ import { SITE } from './siteConfig.js';
 //   Saturday 7/25
 //   Job: BNY Mellon
 //   #: 16888
-//   Called In: Dana (the job's PM)
+//   Project manager: Dana
 //   Address: 201 Washington St Fl 5 Boston
 //   Start Time: 6am
 //   Foreman: Phil
@@ -139,7 +139,7 @@ function jobBlock(job, dayData, weekData, driverIndex, profiles, opts) {
   lines.push(`Job: ${job.customer}`);
   if (includePO && job.poJob) lines.push(`#: ${job.poJob}`);
   const calledBy = calledInNames(job.calledIn);
-  if (includeCalledIn && calledBy) lines.push(`Called In: ${calledBy}`);
+  if (includeCalledIn && calledBy) lines.push(`Project manager: ${calledBy}`);
   if (includeLocation) {
     const addr = (job.location || '').replace(/[\r\n]+/g, ' ').replace(/\s*,\s*,\s*/g, ', ').replace(/\s+/g, ' ').trim();
     lines.push(`Address: ${addr}`);
